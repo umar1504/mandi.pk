@@ -547,7 +547,6 @@ export default function FarmTwin3D({
           <meshBasicMaterial color="#34d399" />
         </mesh>
       )}
-      )}
       <Html
         center
         distanceFactor={14}
