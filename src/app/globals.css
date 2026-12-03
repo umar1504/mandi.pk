@@ -1,0 +1,5 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+body{margin:0;background:#050b0a;color:#e5f5ee;font-family:system-ui,sans-serif;overflow:hidden}
+.glass{background:rgba(10,25,22,.72);backdrop-filter:blur(10px);border:1px solid rgba(110,231,183,.2);border-radius:14px}
