@@ -5,38 +5,38 @@ import { OrbitControls, Html, Sparkles, Sky } from '@react-three/drei';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { T, evaluate, Weather } from '@/lib/engine';
 
-const RX = (i: number) => (i - 2.5) * 1.8;
-const PZ = (j: number) => j - 5.5;
+const RX = (i: number) => (i - 3.5) * 2.4;   // wider row spacing for open field
+const PZ = (j: number) => j - 7;
 
-/** Zone cameras + legacy device nodes */
+/** Zone cameras + field devices */
 export const NODES: Record<
   string,
   { label: string; pos: [number, number, number]; zone?: string; coverage?: string }
 > = {
-  // Zone Edge-AI cameras
+  // Zone Edge-AI cameras (tall poles across the field)
   'CAM-Z1A': {
-    label: 'CAM-Z1A · Rows 1–2 Zone A',
-    pos: [RX(0.5), 3.05, -2.2],
+    label: 'CAM-Z1A · North Block A',
+    pos: [RX(1), 4.2, -6],
     zone: 'Zone A',
-    coverage: 'Rows 1–2 · Zone A',
+    coverage: 'Rows 1–3 · North Block',
   },
   'CAM-Z4B': {
-    label: 'CAM-Z4B · Row 4 Zone B',
-    pos: [RX(3), 3.15, 1.8],
+    label: 'CAM-Z4B · Central Block B',
+    pos: [RX(4), 4.4, 1],
     zone: 'Zone B',
-    coverage: 'Row 4 · Zone B (high-risk)',
+    coverage: 'Rows 4–5 · Central (high-risk)',
   },
   'CAM-Z6C': {
-    label: 'CAM-Z6C · Rows 5–6 Zone C',
-    pos: [RX(4.5), 3.05, 3.6],
+    label: 'CAM-Z6C · South Block C',
+    pos: [RX(6), 4.2, 7],
     zone: 'Zone C',
-    coverage: 'Rows 5–6 · Zone C',
+    coverage: 'Rows 6–8 · South Block',
   },
-  // Legacy / shared devices
-  dht: { label: 'DHT22 Climate Node', pos: [-1.8, 1.6, -3] },
-  soil: { label: 'Soil Probe', pos: [RX(1), 0.45, 2] },
-  fan: { label: 'Exhaust Fan', pos: [0, 2, 7.1] },
-  sprayer: { label: 'Spot-Sprayer', pos: [RX(3), 2.3, 3] },
+  // Field devices
+  dht: { label: 'DHT22 Climate Station', pos: [-6.5, 1.8, -4] },
+  soil: { label: 'Soil Moisture Probe', pos: [RX(2), 0.35, 3] },
+  fan: { label: 'Field Circulation Fan', pos: [0, 2.4, 11] },
+  sprayer: { label: 'Spot-Sprayer Boom', pos: [RX(4), 2.1, 2.5] },
 };
 
 function tex(base: string, sp: string[], rep: number) {
@@ -61,7 +61,7 @@ const M = ({ c, m = 0, r = 0.7, ...p }: any) => (
   <meshStandardMaterial color={c} metalness={m} roughness={r} {...p} />
 );
 
-/* ---------------- Crops (instanced) ---------------- */
+/* ---------------- Crops (instanced, denser open field) ---------------- */
 function Crop({ blight }: { blight: boolean }) {
   const lf = useRef<THREE.InstancedMesh>(null!);
   const rc = useRef<THREE.InstancedMesh>(null!);
@@ -87,53 +87,51 @@ function Crop({ blight }: { blight: boolean }) {
   }, []);
 
   const D = useMemo(() => {
-    let sd = 7;
+    let sd = 11;
     const r = () => {
       sd = (sd * 16807) % 2147483647;
       return sd / 2147483647;
     };
-    const L: any[] = [],
-      R: any[] = [],
-      F: any[] = [],
-      S: any[] = [];
-    for (let i = 0; i < 6; i++)
-      for (let j = 0; j < 12; j++) {
-        const px = RX(i) + (r() - 0.5) * 0.1,
-          pz = PZ(j),
-          bad = i === 3 && j >= 6,
-          h = 1.5 + r() * 0.35;
+    const L: any[] = [], R: any[] = [], F: any[] = [], S: any[] = [];
+    // 8 rows × 16 plants – proper open field scale
+    for (let i = 0; i < 8; i++)
+      for (let j = 0; j < 16; j++) {
+        const px = RX(i) + (r() - 0.5) * 0.18;
+        const pz = PZ(j) + (r() - 0.5) * 0.15;
+        const bad = i === 3 || i === 4 ? j >= 9 && j <= 13 : false; // blight zone
+        const h = 1.35 + r() * 0.45;
         S.push({ x: px, z: pz, h });
-        for (let n = 0; n < 7; n++) {
-          const y = 0.35 + (n * (h - 0.35)) / 7,
-            a = r() * 6.28,
-            d = 0.35 - n * 0.07 - r() * 0.25,
-            len = 0.5 - n * 0.02 + r() * 0.1;
+        for (let n = 0; n < 6; n++) {
+          const y = 0.3 + (n * (h - 0.3)) / 6;
+          const a = r() * 6.28;
+          const d = 0.32 - n * 0.06 - r() * 0.2;
+          const len = 0.48 - n * 0.02 + r() * 0.1;
           R.push({ x: px, y, z: pz, a, d, len });
-          const dx = Math.cos(a) * Math.cos(d),
-            dy = Math.sin(d),
-            dz = Math.sin(a) * Math.cos(d);
+          const dx = Math.cos(a) * Math.cos(d);
+          const dy = Math.sin(d);
+          const dz = Math.sin(a) * Math.cos(d);
           for (let q = 0; q < 5; q++) {
-            const s = len * (0.3 + q * 0.17),
-              side = q === 4 ? 0 : q % 2 ? 1 : -1;
+            const s = len * (0.28 + q * 0.16);
+            const side = q === 4 ? 0 : q % 2 ? 1 : -1;
             L.push({
               x: px + dx * s,
               y: y + dy * s,
               z: pz + dz * s,
               ya: a + side * 0.9,
-              d: d - 0.15 + (r() - 0.5) * 0.3,
-              sc: 0.2 + r() * 0.06 + (q === 4 ? 0.05 : 0),
-              roll: -Math.PI / 2 + (r() - 0.5) * 0.5,
+              d: d - 0.12 + (r() - 0.5) * 0.28,
+              sc: 0.19 + r() * 0.06 + (q === 4 ? 0.04 : 0),
+              roll: -Math.PI / 2 + (r() - 0.5) * 0.45,
               bad,
               rr: r(),
             });
           }
         }
-        for (let f = 0; f < 4; f++)
+        for (let f = 0; f < 3; f++)
           F.push({
-            x: px + (r() - 0.5) * 0.35,
-            y: 0.5 + r() * (h - 0.8),
-            z: pz + (r() - 0.5) * 0.35,
-            sc: 0.07 + r() * 0.04,
+            x: px + (r() - 0.5) * 0.32,
+            y: 0.45 + r() * (h - 0.7),
+            z: pz + (r() - 0.5) * 0.32,
+            sc: 0.065 + r() * 0.035,
             c: r(),
           });
       }
@@ -141,8 +139,8 @@ function Crop({ blight }: { blight: boolean }) {
   }, []);
 
   useEffect(() => {
-    const o = new THREE.Object3D(),
-      up = new THREE.Vector3(0, 1, 0);
+    const o = new THREE.Object3D();
+    const up = new THREE.Vector3(0, 1, 0);
     D.L.forEach((l: any, k: number) => {
       o.position.set(l.x, l.y, l.z);
       o.rotation.set(l.roll, -l.ya, l.d, 'YZX');
@@ -158,7 +156,7 @@ function Crop({ blight }: { blight: boolean }) {
       );
       o.position.set(l.x + (dir.x * l.len) / 2, l.y + (dir.y * l.len) / 2, l.z + (dir.z * l.len) / 2);
       o.quaternion.setFromUnitVectors(up, dir);
-      o.scale.set(0.012, l.len, 0.012);
+      o.scale.set(0.011, l.len, 0.011);
       o.updateMatrix();
       rc.current.setMatrixAt(k, o.matrix);
     });
@@ -175,11 +173,11 @@ function Crop({ blight }: { blight: boolean }) {
     D.S.forEach((s: any, k: number) => {
       o.rotation.set(0, 0, 0);
       o.position.set(s.x, s.h / 2, s.z);
-      o.scale.set(0.03, s.h, 0.03);
+      o.scale.set(0.028, s.h, 0.028);
       o.updateMatrix();
       st.current.setMatrixAt(k, o.matrix);
-      o.position.set(s.x + 0.13, 1.1, s.z);
-      o.scale.set(0.025, 2.2, 0.025);
+      o.position.set(s.x + 0.12, 1.05, s.z);
+      o.scale.set(0.022, 2.0, 0.022);
       o.updateMatrix();
       sk.current.setMatrixAt(k, o.matrix);
     });
@@ -190,9 +188,9 @@ function Crop({ blight }: { blight: boolean }) {
   }, [D]);
 
   useEffect(() => {
-    const c = new THREE.Color(),
-      g = ['#2e7d32', '#388e3c', '#43a047', '#2f6b2a'],
-      b = ['#a8862f', '#7a4a1f', '#b5651d', '#5a3a1a'];
+    const c = new THREE.Color();
+    const g = ['#2e7d32', '#388e3c', '#43a047', '#2f6b2a'];
+    const b = ['#a8862f', '#7a4a1f', '#b5651d', '#5a3a1a'];
     D.L.forEach((l: any, k: number) => {
       c.set(blight && l.bad ? (l.rr < 0.8 ? b[k % 4] : '#4c7f2c') : g[k % 4]);
       c.offsetHSL(0, 0, (l.rr - 0.5) * 0.06);
@@ -210,59 +208,51 @@ function Crop({ blight }: { blight: boolean }) {
         <cylinderGeometry args={[1, 1, 1, 5]} />
         <M c="#5f8f3a" />
       </instancedMesh>
-      <instancedMesh ref={st} args={[undefined, undefined, 72]} castShadow>
+      <instancedMesh ref={st} args={[undefined, undefined, 128]} castShadow>
         <cylinderGeometry args={[1, 1.3, 1, 6]} />
         <M c="#6b8f3a" />
       </instancedMesh>
-      <instancedMesh ref={sk} args={[undefined, undefined, 72]}>
+      <instancedMesh ref={sk} args={[undefined, undefined, 128]}>
         <cylinderGeometry args={[1, 1, 1, 5]} />
         <M c="#8b6a3e" />
       </instancedMesh>
       <instancedMesh ref={fr} args={[undefined, undefined, D.F.length]} castShadow>
-        <sphereGeometry args={[1, 12, 10]} />
+        <sphereGeometry args={[1, 10, 8]} />
         <meshStandardMaterial roughness={0.35} />
       </instancedMesh>
     </group>
   );
 }
 
-/* ---------------- Fan ---------------- */
+/* ---------------- Field fan ---------------- */
 function Fan({ on, z }: { on: boolean; z: number }) {
   const r = useRef<THREE.Group>(null!);
   useFrame((_, dt) => {
-    if (on) r.current.rotation.z += dt * 14;
+    if (on) r.current.rotation.z += dt * 12;
   });
   return (
-    <group position={[0, 2, z]}>
-      {[[0, 1.05], [0, -1.05]].map((p, i) => (
-        <mesh key={'h' + i} position={[0, p[1], 0]}>
-          <boxGeometry args={[2.2, 0.12, 0.25]} />
-          <M c="#9aa5b1" m={0.8} r={0.4} />
-        </mesh>
-      ))}
-      {[-1.05, 1.05].map((x) => (
-        <mesh key={x} position={[x, 0, 0]}>
-          <boxGeometry args={[0.12, 2.2, 0.25]} />
-          <M c="#9aa5b1" m={0.8} r={0.4} />
-        </mesh>
-      ))}
+    <group position={[0, 2.2, z]}>
+      <mesh position={[0, -1.1, 0]}>
+        <cylinderGeometry args={[0.08, 0.1, 2.2, 8]} />
+        <M c="#64748b" m={0.7} />
+      </mesh>
       <mesh>
-        <torusGeometry args={[0.9, 0.05, 8, 28]} />
+        <torusGeometry args={[0.85, 0.05, 8, 28]} />
         <M c="#475569" m={0.7} />
       </mesh>
       <mesh position={[0, 0, 0.02]}>
-        <circleGeometry args={[0.9, 24]} />
-        <meshBasicMaterial color="#0b1215" transparent opacity={0.55} />
+        <circleGeometry args={[0.85, 24]} />
+        <meshBasicMaterial color="#0b1215" transparent opacity={0.5} />
       </mesh>
       <group ref={r}>
-        {[0, 1, 2, 3, 4].map((i) => (
-          <mesh key={i} rotation={[0, 0, (i * Math.PI * 2) / 5]} position={[0, 0, 0.05]}>
-            <boxGeometry args={[0.22, 0.8, 0.02]} />
+        {[0, 1, 2, 3].map((i) => (
+          <mesh key={i} rotation={[0, 0, (i * Math.PI) / 2]} position={[0, 0, 0.05]}>
+            <boxGeometry args={[0.2, 0.75, 0.02]} />
             <M c={on ? '#38bdf8' : '#64748b'} />
           </mesh>
         ))}
         <mesh>
-          <cylinderGeometry args={[0.1, 0.1, 0.12, 12]} />
+          <cylinderGeometry args={[0.09, 0.09, 0.12, 12]} />
           <M c="#1e293b" />
         </mesh>
       </group>
@@ -281,10 +271,10 @@ function Pulse({ c, speed = 6 }: { c: string; speed?: number }) {
   return (
     <group>
       <mesh ref={m}>
-        <sphereGeometry args={[0.2]} />
+        <sphereGeometry args={[0.18]} />
         <meshBasicMaterial color={c} />
       </mesh>
-      <pointLight ref={l} color={c} distance={6} />
+      <pointLight ref={l} color={c} distance={5} />
     </group>
   );
 }
@@ -294,19 +284,19 @@ function Rig({ selected }: { selected: string | null }) {
   const { camera, controls } = useThree() as any;
   const n = useRef(0);
   useEffect(() => {
-    n.current = 100;
+    n.current = 90;
   }, [selected]);
   useFrame(() => {
     if (n.current <= 0 || !controls) return;
     n.current--;
     const tp = selected
       ? new THREE.Vector3(...NODES[selected].pos)
-      : new THREE.Vector3(0, 1, 0);
+      : new THREE.Vector3(0, 1.2, 0);
     const cp = selected
-      ? tp.clone().add(new THREE.Vector3(2.8, 1.4, 3.6))
-      : new THREE.Vector3(16, 10, 20);
-    controls.target.lerp(tp, 0.08);
-    camera.position.lerp(cp, 0.08);
+      ? tp.clone().add(new THREE.Vector3(4, 2.2, 5))
+      : new THREE.Vector3(22, 14, 26);
+    controls.target.lerp(tp, 0.07);
+    camera.position.lerp(cp, 0.07);
     controls.update();
   });
   return null;
@@ -316,14 +306,14 @@ function Rig({ selected }: { selected: string | null }) {
 function Tree({ p, s }: { p: number[]; s: number }) {
   return (
     <group position={p as any} scale={s}>
-      <mesh position={[0, 1.2, 0]} castShadow>
-        <cylinderGeometry args={[0.2, 0.3, 2.4, 6]} />
+      <mesh position={[0, 1.3, 0]} castShadow>
+        <cylinderGeometry args={[0.18, 0.28, 2.6, 6]} />
         <M c="#5b3d24" />
       </mesh>
       {[
-        [0, 3.2, 0, 1.6, '#2f6b2f'],
-        [0.5, 4.2, 0.2, 1.2, '#3a7d36'],
-        [-0.5, 3.9, -0.3, 1.3, '#2a5f2c'],
+        [0, 3.4, 0, 1.7, '#2f6b2f'],
+        [0.55, 4.3, 0.25, 1.25, '#3a7d36'],
+        [-0.5, 4.0, -0.3, 1.35, '#2a5f2c'],
       ].map((b: any, i) => (
         <mesh key={i} position={[b[0], b[1], b[2]]} castShadow>
           <icosahedronGeometry args={[b[3], 1]} />
@@ -334,7 +324,7 @@ function Tree({ p, s }: { p: number[]; s: number }) {
   );
 }
 
-/* ---------------- Zone camera assembly ---------------- */
+/* ---------------- Zone camera on tall pole ---------------- */
 function ZoneCamera({
   id,
   selected,
@@ -361,36 +351,38 @@ function ZoneCamera({
         onSelect(id);
       }}
     >
-      {/* pole */}
-      <mesh position={[0, -1.4, 0]}>
-        <cylinderGeometry args={[0.035, 0.04, 2.8, 8]} />
-        <M c="#64748b" m={0.75} r={0.35} />
+      {/* tall pole */}
+      <mesh position={[0, -2.1, 0]}>
+        <cylinderGeometry args={[0.045, 0.055, 4.2, 8]} />
+        <M c="#64748b" m={0.7} r={0.35} />
+      </mesh>
+      {/* cross arm */}
+      <mesh position={[0.35, 0.05, 0]} rotation={[0, 0, 0.15]}>
+        <boxGeometry args={[0.7, 0.06, 0.06]} />
+        <M c="#94a3b8" m={0.6} />
       </mesh>
 
-      {/* housing */}
-      <group rotation={[0.35, 0, 0]}>
+      {/* camera body */}
+      <group position={[0.7, 0.05, 0]} rotation={[0.25, -0.4, 0]}>
         <mesh castShadow>
-          <boxGeometry args={[0.38, 0.26, 0.52]} />
-          <M c="#e5e7eb" m={0.35} r={0.4} />
+          <boxGeometry args={[0.36, 0.24, 0.48]} />
+          <M c="#e5e7eb" m={0.3} r={0.4} />
         </mesh>
-        {/* lens barrel */}
-        <mesh position={[0, 0, 0.32]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.09, 0.11, 0.16, 16]} />
+        <mesh position={[0, 0, 0.3]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.085, 0.1, 0.14, 16]} />
           <M c="#0b0f14" m={0.9} r={0.1} />
         </mesh>
-        {/* status LED */}
-        <mesh position={[0.13, 0.14, -0.12]}>
-          <sphereGeometry args={[0.038]} />
+        <mesh position={[0.12, 0.13, -0.1]}>
+          <sphereGeometry args={[0.035]} />
           <meshBasicMaterial color={statusColor} />
         </mesh>
-        {/* subtle vision frustum */}
         {showCone && (
-          <mesh position={[0, 0, 2.6]} rotation={[-Math.PI / 2, 0, 0]}>
-            <coneGeometry args={[1.55, 5.1, 24, 1, true]} />
+          <mesh position={[0, 0, 3.2]} rotation={[-Math.PI / 2, 0, 0]}>
+            <coneGeometry args={[2.4, 6.2, 20, 1, true]} />
             <meshBasicMaterial
               color={statusColor}
               transparent
-              opacity={statusColor === '#ef4444' ? 0.16 : 0.07}
+              opacity={statusColor === '#ef4444' ? 0.15 : 0.06}
               side={THREE.DoubleSide}
               depthWrite={false}
             />
@@ -399,22 +391,22 @@ function ZoneCamera({
       </group>
 
       {isSel && (
-        <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0.1, 0]}>
-          <torusGeometry args={[0.65, 0.03, 8, 40]} />
+        <mesh rotation={[Math.PI / 2, 0, 0]} position={[0.3, 0.1, 0]}>
+          <torusGeometry args={[0.7, 0.03, 8, 36]} />
           <meshBasicMaterial color="#34d399" />
         </mesh>
       )}
 
-      <Html center distanceFactor={13} position={[0, 0.95, 0]}>
+      <Html center distanceFactor={16} position={[0.4, 1.1, 0]}>
         <div
           onClick={() => onSelect(id)}
           style={{
             cursor: 'pointer',
             whiteSpace: 'nowrap',
-            padding: '3px 9px',
+            padding: '4px 10px',
             fontSize: 11,
             color: '#e5f5ee',
-            background: 'rgba(10,25,22,.8)',
+            background: 'rgba(10,25,22,.82)',
             border: `1px solid ${isSel ? '#34d399' : 'rgba(110,231,183,.45)'}`,
             borderRadius: 8,
             backdropFilter: 'blur(6px)',
@@ -435,16 +427,16 @@ function ZoneCamera({
   );
 }
 
-/* ---------------- Rain system (lightweight points) ---------------- */
+/* ---------------- Rain ---------------- */
 function Rain({ active }: { active: boolean }) {
   const ref = useRef<THREE.Points>(null!);
-  const count = 900;
+  const count = 1100;
   const positions = useMemo(() => {
     const arr = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
-      arr[i * 3] = (Math.random() - 0.5) * 40;
-      arr[i * 3 + 1] = Math.random() * 18 + 2;
-      arr[i * 3 + 2] = (Math.random() - 0.5) * 40;
+      arr[i * 3] = (Math.random() - 0.5) * 55;
+      arr[i * 3 + 1] = Math.random() * 20 + 2;
+      arr[i * 3 + 2] = (Math.random() - 0.5) * 55;
     }
     return arr;
   }, []);
@@ -453,11 +445,11 @@ function Rain({ active }: { active: boolean }) {
     if (!active || !ref.current) return;
     const pos = ref.current.geometry.attributes.position.array as Float32Array;
     for (let i = 0; i < count; i++) {
-      pos[i * 3 + 1] -= 12 * dt;
+      pos[i * 3 + 1] -= 14 * dt;
       if (pos[i * 3 + 1] < 0) {
-        pos[i * 3 + 1] = 16 + Math.random() * 4;
-        pos[i * 3] = (Math.random() - 0.5) * 40;
-        pos[i * 3 + 2] = (Math.random() - 0.5) * 40;
+        pos[i * 3 + 1] = 18 + Math.random() * 5;
+        pos[i * 3] = (Math.random() - 0.5) * 55;
+        pos[i * 3 + 2] = (Math.random() - 0.5) * 55;
       }
     }
     ref.current.geometry.attributes.position.needsUpdate = true;
@@ -467,26 +459,14 @@ function Rain({ active }: { active: boolean }) {
   return (
     <points ref={ref}>
       <bufferGeometry>
-        <bufferAttribute
-          attach="attributes-position"
-          args={[positions, 3]}
-          count={count}
-          itemSize={3}
-        />
+        <bufferAttribute attach="attributes-position" args={[positions, 3]} count={count} itemSize={3} />
       </bufferGeometry>
-      <pointsMaterial
-        color="#a5d8ff"
-        size={0.08}
-        transparent
-        opacity={0.55}
-        depthWrite={false}
-        sizeAttenuation
-      />
+      <pointsMaterial color="#a5d8ff" size={0.09} transparent opacity={0.55} depthWrite={false} sizeAttenuation />
     </points>
   );
 }
 
-/* ---------------- Main scene ---------------- */
+/* ---------------- Main open-field scene ---------------- */
 export default function FarmTwin3D({
   t,
   selected,
@@ -498,15 +478,16 @@ export default function FarmTwin3D({
 }) {
   const e = useMemo(() => evaluate(t), [t]);
   const weather: Weather = e.weather;
-  const grass = useMemo(() => tex('#4f7a34', ['#3f6a2a', '#5e8a3c', '#6f9a45'], 60), []);
-  const soil = useMemo(() => tex('#3a2616', ['#2a1a0e', '#4b3220', '#5a3d26'], 6), []);
-  const wetSoil = useMemo(() => tex('#2a1f18', ['#1a120c', '#3a2a1c', '#4a3824'], 6), []);
+  const grass = useMemo(() => tex('#4f7a34', ['#3f6a2a', '#5e8a3c', '#6f9a45'], 70), []);
+  const soil = useMemo(() => tex('#3a2616', ['#2a1a0e', '#4b3220', '#5a3d26'], 8), []);
+  const wetSoil = useMemo(() => tex('#2a1f18', ['#1a120c', '#3a2a1c', '#4a3824'], 8), []);
+
   const trees = useMemo(
     () =>
-      Array.from({ length: 34 }, (_, i) => {
-        const a = i * 2.15;
-        const r = 40 + ((i * 7) % 16);
-        return { p: [Math.cos(a) * r, 0, Math.sin(a) * r], s: 0.85 + (i % 5) * 0.22 };
+      Array.from({ length: 42 }, (_, i) => {
+        const a = i * 1.9;
+        const r = 48 + ((i * 11) % 22);
+        return { p: [Math.cos(a) * r, 0, Math.sin(a) * r], s: 0.9 + (i % 6) * 0.2 };
       }),
     []
   );
@@ -514,21 +495,19 @@ export default function FarmTwin3D({
   const [showCones, setShowCones] = useState(true);
   const lastTs = useMemo(() => new Date().toLocaleTimeString(), [t.blight, t.hum, weather]);
 
-  // Camera status colours
   const camStatus = (id: string) => {
-    if (t.blight && id === 'CAM-Z4B') return '#ef4444'; // red – blight
-    if (t.hum > 85 || weather === 'humid' || weather === 'rain') return '#f59e0b'; // amber
-    return '#22c55e'; // green
+    if (t.blight && id === 'CAM-Z4B') return '#ef4444';
+    if (t.hum > 85 || weather === 'humid' || weather === 'rain') return '#f59e0b';
+    return '#22c55e';
   };
 
-  // Lighting / sky by weather
   const sunPos: [number, number, number] =
-    weather === 'sunny' ? [100, 45, 60] : weather === 'humid' ? [60, 28, 40] : [40, 18, 30];
-  const dirIntensity = weather === 'sunny' ? 1.65 : weather === 'humid' ? 0.75 : 0.45;
-  const ambIntensity = weather === 'sunny' ? 0.55 : weather === 'humid' ? 0.7 : 0.45;
+    weather === 'sunny' ? [90, 50, 55] : weather === 'humid' ? [55, 30, 40] : [35, 18, 28];
+  const dirIntensity = weather === 'sunny' ? 1.7 : weather === 'humid' ? 0.8 : 0.48;
+  const ambIntensity = weather === 'sunny' ? 0.58 : weather === 'humid' ? 0.72 : 0.48;
   const fogColor = weather === 'sunny' ? '#cfe3ee' : weather === 'humid' ? '#b8c9d4' : '#7a8a96';
-  const fogNear = weather === 'sunny' ? 50 : weather === 'humid' ? 35 : 22;
-  const fogFar = weather === 'sunny' ? 150 : weather === 'humid' ? 110 : 85;
+  const fogNear = weather === 'sunny' ? 55 : weather === 'humid' ? 38 : 25;
+  const fogFar = weather === 'sunny' ? 170 : weather === 'humid' ? 120 : 90;
   const groundMap = weather === 'rain' ? wetSoil : soil;
 
   const Dev = (k: string, child: any) => (
@@ -543,15 +522,11 @@ export default function FarmTwin3D({
       {child}
       {selected === k && (
         <mesh rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.7, 0.03, 8, 40]} />
+          <torusGeometry args={[0.65, 0.03, 8, 36]} />
           <meshBasicMaterial color="#34d399" />
         </mesh>
       )}
-      <Html
-        center
-        distanceFactor={14}
-        position={[0, k === 'fan' ? 1.5 : 0.85, 0]}
-      >
+      <Html center distanceFactor={15} position={[0, k === 'fan' ? 1.3 : 0.9, 0]}>
         <div
           onClick={() => onSelect(k)}
           style={{
@@ -560,7 +535,7 @@ export default function FarmTwin3D({
             padding: '3px 9px',
             fontSize: 11,
             color: '#e5f5ee',
-            background: 'rgba(10,25,22,.78)',
+            background: 'rgba(10,25,22,.8)',
             border: `1px solid ${
               (k === 'fan' && e.fan) || (k === 'sprayer' && e.spray) || (k === 'dht' && t.hum > 85)
                 ? '#f87171'
@@ -580,15 +555,15 @@ export default function FarmTwin3D({
     <Canvas
       shadows
       dpr={[1, 1.6]}
-      camera={{ position: [16, 10, 20], fov: 50 }}
+      camera={{ position: [22, 14, 26], fov: 48 }}
       style={{ position: 'absolute', inset: 0 }}
       onPointerMissed={() => onSelect(null)}
     >
       <Sky
         sunPosition={sunPos}
-        turbidity={weather === 'sunny' ? 5 : weather === 'humid' ? 9 : 12}
-        rayleigh={weather === 'sunny' ? 1.4 : 0.6}
-        mieCoefficient={weather === 'rain' ? 0.02 : 0.005}
+        turbidity={weather === 'sunny' ? 4.5 : weather === 'humid' ? 9 : 13}
+        rayleigh={weather === 'sunny' ? 1.3 : 0.55}
+        mieCoefficient={weather === 'rain' ? 0.025 : 0.005}
       />
       <fog attach="fog" args={[fogColor, fogNear, fogFar]} />
       <ambientLight intensity={ambIntensity} />
@@ -596,7 +571,7 @@ export default function FarmTwin3D({
         args={[
           weather === 'sunny' ? '#bcd8ff' : '#9aabb8',
           weather === 'rain' ? '#2a3a2a' : '#4a5a2a',
-          0.45,
+          0.5,
         ]}
       />
       <directionalLight
@@ -604,181 +579,150 @@ export default function FarmTwin3D({
         intensity={dirIntensity}
         castShadow
         shadow-mapSize={[1536, 1536]}
-        shadow-camera-left={-28}
-        shadow-camera-right={28}
-        shadow-camera-top={28}
-        shadow-camera-bottom={-28}
-        shadow-camera-far={100}
+        shadow-camera-left={-40}
+        shadow-camera-right={40}
+        shadow-camera-top={40}
+        shadow-camera-bottom={-40}
+        shadow-camera-far={120}
       />
 
-      {/* Ground plane – larger rural context */}
+      {/* Large grass field */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-        <circleGeometry args={[140, 56]} />
+        <circleGeometry args={[160, 64]} />
         <meshStandardMaterial map={grass} roughness={1} />
       </mesh>
 
-      {/* Main tunnel soil bed */}
+      {/* Main cultivated plot */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]} receiveShadow>
-        <planeGeometry args={[13.5, 15.5]} />
-        <meshStandardMaterial map={groundMap} roughness={weather === 'rain' ? 0.35 : 1} />
+        <planeGeometry args={[22, 28]} />
+        <meshStandardMaterial map={groundMap} roughness={weather === 'rain' ? 0.35 : 0.95} />
       </mesh>
 
-      {/* Dirt access track alongside tunnel */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[9.2, 0.03, 0]} receiveShadow>
-        <planeGeometry args={[3.2, 28]} />
+      {/* Central dirt access track */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.035, 0]} receiveShadow>
+        <planeGeometry args={[3.6, 32]} />
         <meshStandardMaterial
           color={weather === 'rain' ? '#5a4630' : '#a58b63'}
           roughness={weather === 'rain' ? 0.4 : 0.95}
         />
       </mesh>
       {/* track ruts */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[8.5, 0.04, 0]}>
-        <planeGeometry args={[0.35, 26]} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-0.9, 0.04, 0]}>
+        <planeGeometry args={[0.4, 30]} />
         <meshStandardMaterial color="#6b5438" roughness={1} />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[9.9, 0.04, 0]}>
-        <planeGeometry args={[0.35, 26]} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0.9, 0.04, 0]}>
+        <planeGeometry args={[0.4, 30]} />
         <meshStandardMaterial color="#6b5438" roughness={1} />
       </mesh>
 
-      {/* Distant path continuation */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, -26]} receiveShadow>
-        <planeGeometry args={[3, 24]} />
-        <M c="#a58b63" r={1} />
+      {/* Side access path */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[14, 0.03, 0]} receiveShadow>
+        <planeGeometry args={[2.8, 34]} />
+        <meshStandardMaterial color={weather === 'rain' ? '#5a4630' : '#a58b63'} roughness={0.9} />
       </mesh>
 
-      {/* Soft hills */}
+      {/* Soft distant hills */}
       {[
-        [-70, -90, '#6f8f7a', 40],
-        [0, -110, '#5f8068', 50],
-        [75, -85, '#6c8c78', 38],
-        [-100, 10, '#6a8a74', 34],
-        [95, 40, '#5e7a68', 28],
+        [-80, -100, '#6f8f7a', 45],
+        [10, -120, '#5f8068', 55],
+        [90, -90, '#6c8c78', 42],
+        [-110, 20, '#6a8a74', 38],
+        [105, 50, '#5e7a68', 32],
       ].map((h: any, i) => (
-        <mesh key={i} position={[h[0], 0, h[1]]} scale={[1.8, 1, 1]}>
+        <mesh key={i} position={[h[0], 0, h[1]]} scale={[1.9, 1, 1]}>
           <sphereGeometry args={[h[3], 24, 12, 0, 6.28, 0, 1.57]} />
           <M c={h[2]} r={1} flatShading />
         </mesh>
       ))}
 
-      {/* Neighbouring crop strips (right – green) */}
-      {Array.from({ length: 10 }).map((_, i) => (
-        <mesh key={'r' + i} position={[20 + i * 1.55, 0.18, 2]} receiveShadow>
-          <boxGeometry args={[0.85, 0.36, 28]} />
+      {/* Neighbouring fields */}
+      {Array.from({ length: 12 }).map((_, i) => (
+        <mesh key={'nr' + i} position={[26 + i * 1.6, 0.16, 4]} receiveShadow>
+          <boxGeometry args={[0.9, 0.32, 30]} />
           <M c={i % 2 ? '#5c9a3a' : '#6aa84f'} />
         </mesh>
       ))}
-
-      {/* Neighbouring crop strips (left – wheat-ish) */}
-      {Array.from({ length: 8 }).map((_, i) => (
-        <mesh key={'l' + i} position={[-20 - i * 1.7, 0.16, -1]} receiveShadow>
-          <boxGeometry args={[0.95, 0.32, 26]} />
+      {Array.from({ length: 9 }).map((_, i) => (
+        <mesh key={'nl' + i} position={[-26 - i * 1.7, 0.15, -2]} receiveShadow>
+          <boxGeometry args={[1.0, 0.3, 28]} />
           <M c={i % 2 ? '#c9b458' : '#d6c46a'} />
         </mesh>
       ))}
-
-      {/* Secondary distant tunnel silhouette */}
-      <group position={[32, 0, -18]} scale={[0.7, 0.55, 0.7]} rotation={[0, 0.4, 0]}>
-        <mesh rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[5, 5, 11, 32, 1, true, Math.PI / 2, Math.PI]} />
-          <meshPhysicalMaterial
-            color="#c8dce4"
-            transparent
-            opacity={0.12}
-            roughness={0.1}
-            side={THREE.DoubleSide}
-            depthWrite={false}
-          />
-        </mesh>
-        {[-5, -2.5, 0, 2.5, 5].map((z) => (
-          <mesh key={z} position={[0, 0, z]}>
-            <torusGeometry args={[5, 0.06, 6, 32, Math.PI]} />
-            <M c="#94a3b8" m={0.7} r={0.4} />
-          </mesh>
-        ))}
-      </group>
 
       {trees.map((tr, i) => (
         <Tree key={i} p={tr.p} s={tr.s} />
       ))}
 
-      {/* Perimeter fence */}
-      {Array.from({ length: 10 }).map((_, i) =>
-        [-15.5, 15.5].map((x) => (
-          <mesh key={x + '_' + i} position={[x, 0.65, -18 + i * 4]} castShadow>
-            <boxGeometry args={[0.13, 1.3, 0.13]} />
+      {/* Simple perimeter posts + wire */}
+      {Array.from({ length: 14 }).map((_, i) =>
+        [-18, 18].map((x) => (
+          <mesh key={x + '_' + i} position={[x, 0.7, -20 + i * 3.2]} castShadow>
+            <boxGeometry args={[0.12, 1.4, 0.12]} />
             <M c="#6b4a2b" />
           </mesh>
         ))
       )}
-      {Array.from({ length: 9 }).map((_, i) => (
-        <mesh key={'b' + i} position={[-15.5 + i * 3.9, 0.65, 18]} castShadow>
-          <boxGeometry args={[0.13, 1.3, 0.13]} />
-          <M c="#6b4a2b" />
-        </mesh>
-      ))}
-      {[0.6, 1.1].map((y) => (
+      {[0.55, 1.15].map((y) => (
         <group key={y}>
-          <mesh position={[-15.5, y, 0]}>
-            <boxGeometry args={[0.06, 0.08, 36]} />
+          <mesh position={[-18, y, 0]}>
+            <boxGeometry args={[0.05, 0.06, 42]} />
             <M c="#8b6a3e" />
           </mesh>
-          <mesh position={[15.5, y, 0]}>
-            <boxGeometry args={[0.06, 0.08, 36]} />
-            <M c="#8b6a3e" />
-          </mesh>
-          <mesh position={[0, y, 18]}>
-            <boxGeometry args={[31, 0.08, 0.06]} />
+          <mesh position={[18, y, 0]}>
+            <boxGeometry args={[0.05, 0.06, 42]} />
             <M c="#8b6a3e" />
           </mesh>
         </group>
       ))}
 
-      {/* Utility / water tank + shed */}
-      <group position={[-11, 0, -6]}>
-        <mesh position={[0, 1.2, 0]} castShadow receiveShadow>
-          <boxGeometry args={[3.4, 2.4, 3]} />
+      {/* Farm buildings */}
+      <group position={[-14, 0, -10]}>
+        <mesh position={[0, 1.3, 0]} castShadow receiveShadow>
+          <boxGeometry args={[4.2, 2.6, 3.6]} />
           <M c="#b9a98a" />
         </mesh>
-        <mesh position={[0, 2.6, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
-          <cylinderGeometry args={[1.9, 1.9, 3.6, 3]} />
+        <mesh position={[0, 2.85, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
+          <cylinderGeometry args={[2.3, 2.3, 4.4, 3]} />
           <M c="#8a3b2c" />
         </mesh>
-        <mesh position={[0, 0.9, 1.51]}>
-          <boxGeometry args={[1, 1.8, 0.05]} />
+        <mesh position={[0, 1.0, 1.82]}>
+          <boxGeometry args={[1.1, 1.9, 0.06]} />
           <M c="#4a3524" />
         </mesh>
       </group>
-      <group position={[-11, 0, 3.5]}>
-        <mesh position={[0, 1.5, 0]} castShadow>
-          <cylinderGeometry args={[1.2, 1.2, 3, 20]} />
+
+      {/* Water tank */}
+      <group position={[-13, 0, 2]}>
+        <mesh position={[0, 1.6, 0]} castShadow>
+          <cylinderGeometry args={[1.35, 1.35, 3.2, 20]} />
           <M c="#3b6f8f" m={0.3} r={0.5} />
         </mesh>
-        <mesh position={[0, 3.1, 0]}>
-          <cylinderGeometry args={[1.25, 1.2, 0.2, 20]} />
+        <mesh position={[0, 3.3, 0]}>
+          <cylinderGeometry args={[1.4, 1.35, 0.22, 20]} />
           <M c="#2d566f" />
         </mesh>
       </group>
 
-      {/* Solar array */}
-      <group position={[11, 0, -8]}>
-        {[-2.2, 0, 2.2].map((x) => (
-          <group key={x} position={[x, 1.1, 0]} rotation={[-0.7, 0, 0]}>
+      {/* Solar + battery */}
+      <group position={[15, 0, -12]}>
+        {[-2.4, 0, 2.4].map((x) => (
+          <group key={x} position={[x, 1.15, 0]} rotation={[-0.65, 0, 0]}>
             <mesh castShadow>
-              <boxGeometry args={[2, 0.06, 1.6]} />
+              <boxGeometry args={[2.1, 0.06, 1.7]} />
               <M c="#13264d" m={0.6} r={0.25} />
             </mesh>
             <mesh position={[0, 0.04, 0]}>
-              <boxGeometry args={[1.9, 0.01, 1.5]} />
+              <boxGeometry args={[2.0, 0.01, 1.6]} />
               <M c="#27408b" m={0.7} r={0.2} />
             </mesh>
           </group>
         ))}
-        <mesh position={[0, 0.4, -1]} castShadow>
-          <boxGeometry args={[1.2, 0.8, 0.7]} />
+        <mesh position={[0, 0.4, -1.1]} castShadow>
+          <boxGeometry args={[1.3, 0.8, 0.75]} />
           <M c="#e2e8f0" />
         </mesh>
-        <Html position={[0, 1.9, 0]} center distanceFactor={18}>
+        <Html position={[0, 2.0, 0]} center distanceFactor={20}>
           <div
             style={{
               fontSize: 11,
@@ -793,58 +737,17 @@ export default function FarmTwin3D({
         </Html>
       </group>
 
-      {/* High tunnel structure */}
-      <group scale={[1, 0.7, 1]}>
-        <mesh rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[6, 6, 14, 48, 1, true, Math.PI / 2, Math.PI]} />
-          <meshPhysicalMaterial
-            color={weather === 'rain' ? '#a8c4d0' : '#d6eef5'}
-            transparent
-            opacity={weather === 'humid' ? 0.2 : 0.14}
-            roughness={0.08}
-            side={THREE.DoubleSide}
-            depthWrite={false}
-          />
-        </mesh>
-        {[-7, -5, -3, -1, 1, 3, 5, 7].map((z) => (
-          <mesh key={z} position={[0, 0, z]}>
-            <torusGeometry args={[6, 0.07, 8, 48, Math.PI]} />
-            <M c="#aab4be" m={0.9} r={0.3} />
-          </mesh>
-        ))}
-        {[7, -7].map((z) => (
-          <mesh key={z} position={[0, 0, z]}>
-            <circleGeometry args={[6, 48, 0, Math.PI]} />
-            <meshPhysicalMaterial
-              color="#e8f4f7"
-              transparent
-              opacity={0.22}
-              side={THREE.DoubleSide}
-              depthWrite={false}
-            />
-          </mesh>
-        ))}
-      </group>
-
-      <mesh position={[0, 0.12, 0]}>
-        <boxGeometry args={[0.1, 0.1, 14]} />
-        <M c="#94a3b8" m={0.9} />
-      </mesh>
-
-      {/* Crop rows */}
-      {[0, 1, 2, 3, 4, 5].map((i) => (
+      {/* Crop rows beds */}
+      {Array.from({ length: 8 }).map((_, i) => (
         <group key={i}>
-          <mesh position={[RX(i), 0.2, 0]} receiveShadow>
-            <boxGeometry args={[1.1, 0.4, 13]} />
+          <mesh position={[RX(i), 0.18, 0]} receiveShadow>
+            <boxGeometry args={[1.35, 0.36, 22]} />
             <meshStandardMaterial map={groundMap} roughness={1} />
           </mesh>
-          <mesh position={[RX(i) - 0.2, 0.41, 0]}>
-            <cylinderGeometry args={[0.012, 0.012, 13, 6]} />
+          {/* simple drip line */}
+          <mesh position={[RX(i) - 0.25, 0.38, 0]}>
+            <cylinderGeometry args={[0.012, 0.012, 21, 6]} />
             <M c="#111" />
-          </mesh>
-          <mesh position={[RX(i), 1.95, 0]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[0.008, 0.008, 13, 4]} />
-            <M c="#d1d5db" m={0.8} />
           </mesh>
         </group>
       ))}
@@ -852,26 +755,25 @@ export default function FarmTwin3D({
       <Crop blight={t.blight} />
 
       {t.blight && (
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[RX(3), 0.05, 3]}>
-          <planeGeometry args={[1.5, 5.3]} />
-          <meshBasicMaterial color="#ef4444" transparent opacity={0.28} />
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[RX(3.5), 0.04, 3.5]}>
+          <planeGeometry args={[4.2, 6]} />
+          <meshBasicMaterial color="#ef4444" transparent opacity={0.22} />
         </mesh>
       )}
 
       {e.fan && (
         <Sparkles
-          count={140}
-          scale={[10, 3, 13]}
-          position={[0, 1.8, 0]}
-          size={6}
-          speed={0.4}
+          count={100}
+          scale={[14, 3, 16]}
+          position={[0, 2, 0]}
+          size={5}
+          speed={0.35}
           color="#ffffff"
-          opacity={0.35}
+          opacity={0.3}
         />
       )}
 
-      <Fan on={e.fan} z={7.1} />
-      <Fan on={e.fan} z={-7.1} />
+      <Fan on={e.fan} z={11} />
 
       {/* Zone cameras */}
       {(['CAM-Z1A', 'CAM-Z4B', 'CAM-Z6C'] as const).map((id) => (
@@ -891,25 +793,25 @@ export default function FarmTwin3D({
         'fan',
         <group>
           <mesh visible={false}>
-            <sphereGeometry args={[1.2]} />
+            <sphereGeometry args={[1.1]} />
           </mesh>
         </group>
       )}
       {Dev(
         'dht',
         <group>
-          <mesh position={[0, -0.8, 0]}>
-            <cylinderGeometry args={[0.035, 0.035, 1.6, 8]} />
+          <mesh position={[0, -0.9, 0]}>
+            <cylinderGeometry args={[0.04, 0.04, 1.8, 8]} />
             <M c="#64748b" m={0.8} />
           </mesh>
           {[0, 1, 2, 3, 4].map((i) => (
-            <mesh key={i} position={[0, -0.12 + i * 0.06, 0]}>
-              <cylinderGeometry args={[0.24, 0.2, 0.03, 16]} />
+            <mesh key={i} position={[0, -0.15 + i * 0.07, 0]}>
+              <cylinderGeometry args={[0.26, 0.22, 0.03, 16]} />
               <M c="#f8fafc" />
             </mesh>
           ))}
-          <mesh position={[0, 0.28, 0]} rotation={[-0.4, 0, 0]}>
-            <boxGeometry args={[0.5, 0.03, 0.35]} />
+          <mesh position={[0, 0.32, 0]} rotation={[-0.35, 0, 0]}>
+            <boxGeometry args={[0.55, 0.03, 0.38]} />
             <M c="#1e3a8a" m={0.6} r={0.25} />
           </mesh>
         </group>
@@ -918,18 +820,14 @@ export default function FarmTwin3D({
         'soil',
         <group>
           {[-0.05, 0.05].map((x) => (
-            <mesh key={x} position={[x, -0.2, 0]}>
-              <cylinderGeometry args={[0.012, 0.012, 0.5, 6]} />
+            <mesh key={x} position={[x, -0.15, 0]}>
+              <cylinderGeometry args={[0.012, 0.012, 0.45, 6]} />
               <M c="#cbd5e1" m={0.9} />
             </mesh>
           ))}
-          <mesh position={[0, 0.08, 0]} castShadow>
-            <boxGeometry args={[0.22, 0.16, 0.14]} />
+          <mesh position={[0, 0.1, 0]} castShadow>
+            <boxGeometry args={[0.24, 0.16, 0.15]} />
             <M c="#f97316" />
-          </mesh>
-          <mesh position={[0.08, 0.35, 0]}>
-            <cylinderGeometry args={[0.008, 0.008, 0.5, 5]} />
-            <M c="#111" />
           </mesh>
         </group>
       )}
@@ -937,23 +835,23 @@ export default function FarmTwin3D({
         'sprayer',
         <group>
           <mesh rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[0.04, 0.04, 5.3, 10]} />
+            <cylinderGeometry args={[0.045, 0.045, 7, 10]} />
             <M c="#2563eb" m={0.4} />
           </mesh>
-          <mesh position={[0, 0, -2.9]} castShadow>
-            <boxGeometry args={[0.28, 0.22, 0.3]} />
+          <mesh position={[0, 0, -3.6]} castShadow>
+            <boxGeometry args={[0.32, 0.24, 0.34]} />
             <M c="#1d4ed8" />
           </mesh>
-          {[-1.5, 0, 1.5].map((z) => (
+          {[-2.2, 0, 2.2].map((z) => (
             <group key={z} position={[0, 0, z]}>
-              <mesh position={[0, -0.1, 0]}>
-                <coneGeometry args={[0.07, 0.14, 10]} />
+              <mesh position={[0, -0.12, 0]}>
+                <coneGeometry args={[0.08, 0.16, 10]} />
                 <M c="#e2e8f0" m={0.8} />
               </mesh>
               {e.spray && (
-                <mesh position={[0, -1.05, 0]}>
-                  <coneGeometry args={[0.7, 1.8, 20, 1, true]} />
-                  <meshBasicMaterial color="#22d3ee" transparent opacity={0.22} depthWrite={false} />
+                <mesh position={[0, -1.1, 0]}>
+                  <coneGeometry args={[0.85, 2.0, 18, 1, true]} />
+                  <meshBasicMaterial color="#22d3ee" transparent opacity={0.2} depthWrite={false} />
                 </mesh>
               )}
             </group>
@@ -961,14 +859,7 @@ export default function FarmTwin3D({
           {e.spray && (
             <>
               <Pulse c="#ff2a2a" />
-              <Sparkles
-                count={80}
-                scale={[1.4, 2, 4.2]}
-                position={[0, -1, 0]}
-                size={5}
-                speed={3}
-                color="#67e8f9"
-              />
+              <Sparkles count={70} scale={[1.6, 2.2, 5]} position={[0, -1, 0]} size={5} speed={3} color="#67e8f9" />
             </>
           )}
         </group>
@@ -976,15 +867,15 @@ export default function FarmTwin3D({
 
       <Rain active={weather === 'rain'} />
 
-      {/* Toggle cones (tiny helper) */}
-      <Html position={[0, 0.1, 9.5]} center distanceFactor={22}>
+      {/* Vision cone toggle */}
+      <Html position={[0, 0.15, 15]} center distanceFactor={24}>
         <button
           onClick={() => setShowCones((v) => !v)}
           style={{
             fontSize: 10,
-            padding: '3px 8px',
+            padding: '4px 10px',
             borderRadius: 6,
-            background: 'rgba(10,25,22,.75)',
+            background: 'rgba(10,25,22,.78)',
             color: '#a7f3d0',
             border: '1px solid rgba(110,231,183,.4)',
             cursor: 'pointer',
@@ -996,9 +887,11 @@ export default function FarmTwin3D({
 
       <OrbitControls
         makeDefault
-        maxPolarAngle={Math.PI / 2.05}
-        minDistance={3}
-        maxDistance={70}
+        maxPolarAngle={Math.PI / 2.02}
+        minDistance={4}
+        maxDistance={90}
+        enableDamping
+        dampingFactor={0.08}
       />
       <Rig selected={selected} />
     </Canvas>
