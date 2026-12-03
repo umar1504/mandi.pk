@@ -6,7 +6,7 @@
 #include <Adafruit_SSD1306.h>
 #include <DHT.h>
 // >>> CHANGE THIS to your deployed Vercel URL (keep /api/telemetry)
-const char* URL = "https://YOUR-APP.vercel.app/api/telemetry";
+const char* serverUrl = "https://mandi-pk-psi.vercel.app/api/telemetry";
 #define DHTPIN 15
 #define SOIL 34
 #define BTN 4
