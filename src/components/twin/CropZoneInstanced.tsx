@@ -3,7 +3,9 @@
 import * as THREE from 'three';
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
+import { Html } from '@react-three/drei';
 import { makeNoiseTexture } from './textures';
+import { BLIGHT_RADIUS, BLIGHT_SPOT } from './blightSpot';
 
 export type ZoneTelemetry = {
   id: string;
@@ -106,6 +108,46 @@ function ZoneHumidity({ active }: { active: boolean }) {
   );
 }
 
+/** Pulsing marker + label so the infected patch is unmistakable. */
+function BlightBeacon({ active }: { active: boolean }) {
+  const ring = useRef<THREE.Mesh>(null!);
+  const column = useRef<THREE.Mesh>(null!);
+  const light = useRef<THREE.PointLight>(null!);
+  useFrame(({ clock }) => {
+    const p = 0.5 + 0.5 * Math.sin(clock.elapsedTime * 3.2);
+    if (ring.current) {
+      ring.current.scale.setScalar(1 + 0.12 * p);
+      (ring.current.material as THREE.MeshBasicMaterial).opacity = 0.35 + 0.4 * p;
+    }
+    if (column.current) (column.current.material as THREE.MeshBasicMaterial).opacity = 0.08 + 0.1 * p;
+    if (light.current) light.current.intensity = active ? 6 + 10 * p : 0;
+  });
+  return (
+    <group position={[BLIGHT_SPOT.x, 0.36, BLIGHT_SPOT.z]} visible={active}>
+      <mesh ref={ring} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[BLIGHT_RADIUS * 0.46, BLIGHT_RADIUS * 0.5, 64]} />
+        <meshBasicMaterial color="#ff3b30" transparent opacity={0.5} depthWrite={false} side={THREE.DoubleSide} toneMapped={false} />
+      </mesh>
+      <mesh ref={column} position={[0, 2.2, 0]}>
+        <cylinderGeometry args={[0.55, 1.5, 4.4, 24, 1, true]} />
+        <meshBasicMaterial color="#ff4d3d" transparent opacity={0.12} depthWrite={false} side={THREE.DoubleSide} toneMapped={false} />
+      </mesh>
+      <pointLight ref={light} position={[0, 2.2, 0]} color="#ff3b30" distance={9} />
+      {active && (
+        <Html position={[0, 4.7, 0]} center distanceFactor={16} zIndexRange={[20, 0]}>
+          <div style={{
+            whiteSpace: 'nowrap', padding: '5px 10px', borderRadius: 8,
+            background: 'rgba(120,12,12,.88)', color: '#ffe5e2', fontSize: 11, fontWeight: 600,
+            border: '1px solid rgba(255,120,110,.7)', pointerEvents: 'none',
+          }}>
+            ⚠ Early blight detected · conf 0.94
+          </div>
+        </Html>
+      )}
+    </group>
+  );
+}
+
 const HEALTHY = ['#3f7a30', '#4a8736', '#386f2c', '#559340', '#437d33'];
 
 export default function CropZoneInstanced({ zone, fanActive, wet }: {
@@ -119,8 +161,10 @@ export default function CropZoneInstanced({ zone, fanActive, wet }: {
   const twines = useRef<THREE.InstancedMesh>(null!);
   const emitters = useRef<THREE.InstancedMesh>(null!);
   const leafMaterial = useRef<THREE.MeshStandardMaterial>(null!);
-  const riskLevel = useRef(0);
+  const riskLevel = useRef(0); // diffuse, zone-wide humidity risk
+  const spotLevel = useRef(0); // localised blight patch
   const appliedRisk = useRef(-1);
+  const appliedSpot = useRef(-1);
   const blendedColor = useMemo(() => new THREE.Color(), []);
 
   const soilMap = useMemo(
@@ -196,7 +240,9 @@ export default function CropZoneInstanced({ zone, fanActive, wet }: {
     color.offsetHSL(0, 0, (leaf.green - 0.5) * 0.07 + leaf.level * 0.025);
     // early blight: yellow halo then brown necrotic lesions on older (lower) leaves
     const necrotic = new THREE.Color(leaf.green > 0.5 ? '#9c7a2e' : '#5e4026');
-    return { healthy: color, blighted: necrotic, level: leaf.level };
+    const d = Math.hypot((leaf.x - BLIGHT_SPOT.x) * 0.6, leaf.z - BLIGHT_SPOT.z);
+    const k = Math.min(1, Math.max(0, 1 - d / BLIGHT_RADIUS));
+    return { healthy: color, blighted: necrotic, level: leaf.level, spot: k * k * (3 - 2 * k) };
   }), [data.leafData]);
 
   useEffect(() => {
@@ -249,6 +295,7 @@ export default function CropZoneInstanced({ zone, fanActive, wet }: {
     if (leaves.current.instanceColor) leaves.current.instanceColor.needsUpdate = true;
     if (fruits.current.instanceColor) fruits.current.instanceColor.needsUpdate = true;
     appliedRisk.current = -1; // force colour pass after rebuild
+    appliedSpot.current = -1;
   }, [data, leafTargets]);
 
   useFrame((state, delta) => {
@@ -259,16 +306,21 @@ export default function CropZoneInstanced({ zone, fanActive, wet }: {
       if (shader) shader.uniforms.uTime.value = state.clock.elapsedTime * (fanActive ? 2.4 : 0.65);
     }
     if (!leaves.current?.instanceColor) return;
-    const targetRisk = zone.blight ? 1 : zone.risk > 68 ? 0.48 : 0;
-    riskLevel.current += (targetRisk - riskLevel.current) * (1 - Math.exp(-delta * 1.05));
-    // only re-colour while the blend is actually changing (big smoothness win)
-    if (Math.abs(riskLevel.current - appliedRisk.current) < 0.002) return;
+    const diffuseTarget = zone.risk > 68 ? 0.48 : 0;
+    const spotTarget = zone.blight ? 1 : 0;
+    riskLevel.current += (diffuseTarget - riskLevel.current) * (1 - Math.exp(-delta * 1.05));
+    spotLevel.current += (spotTarget - spotLevel.current) * (1 - Math.exp(-delta * 0.9));
+    // only re-colour while a blend is actually changing (big smoothness win)
+    if (Math.abs(riskLevel.current - appliedRisk.current) < 0.002 && Math.abs(spotLevel.current - appliedSpot.current) < 0.002) return;
     appliedRisk.current = riskLevel.current;
+    appliedSpot.current = spotLevel.current;
     const colorAttribute = leaves.current.instanceColor;
     for (let i = 0; i < leafTargets.length; i++) {
-      const lowerLeafFactor = Math.max(0, 1 - leafTargets[i].level * 1.45);
-      const severity = riskLevel.current * lowerLeafFactor;
-      blendedColor.copy(leafTargets[i].healthy).lerp(leafTargets[i].blighted, severity);
+      const target = leafTargets[i];
+      const lowerLeafFactor = Math.max(0, 1 - target.level * 1.45);
+      const diffuse = riskLevel.current * lowerLeafFactor;
+      const patch = spotLevel.current * target.spot * (0.6 + 0.4 * lowerLeafFactor);
+      blendedColor.copy(target.healthy).lerp(target.blighted, Math.min(1, Math.max(diffuse, patch)));
       colorAttribute.setXYZ(i, blendedColor.r, blendedColor.g, blendedColor.b);
     }
     colorAttribute.needsUpdate = true;
@@ -348,6 +400,7 @@ export default function CropZoneInstanced({ zone, fanActive, wet }: {
         <meshPhysicalMaterial roughness={0.28} clearcoat={0.55} clearcoatRoughness={0.25} />
       </instancedMesh>
       <ZoneHumidity active={hazeActive} />
+      <BlightBeacon active={zone.blight} />
     </group>
   );
 }

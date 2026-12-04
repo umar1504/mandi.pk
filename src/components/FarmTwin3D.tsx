@@ -18,6 +18,7 @@ import CropZoneInstanced, { ZoneTelemetry } from './twin/CropZoneInstanced';
 import EdgeHardware from './twin/EdgeHardware';
 import FarmEnvironment from './twin/FarmEnvironment';
 import SprayParticles from './twin/SprayParticles';
+import { BLIGHT_SPOT } from './twin/blightSpot';
 import TunnelStructure from './twin/TunnelStructure';
 
 const ZONE_SETUP = [
@@ -85,15 +86,24 @@ const VIEWS: Record<Preset, { camera: [number, number, number]; target: [number,
  * Key fix: the animation only runs until it arrives OR until the user touches the controls,
  * so it never fights mouse / trackpad navigation (the old rig lerped the camera every frame).
  */
-function CameraRig({ preset, selected, nonce }: { preset: Preset; selected: string | null; nonce: number }) {
+type SpotFocus = { pos: [number, number, number]; side: 1 | -1; nonce: number };
+
+function CameraRig({ preset, selected, nonce, spot }: { preset: Preset; selected: string | null; nonce: number; spot: SpotFocus | null }) {
   const { camera } = useThree();
   const controls = useThree((state) => state.controls) as any;
   const destination = useRef(new THREE.Vector3(...VIEWS.overview.camera));
   const targetDestination = useRef(new THREE.Vector3(...VIEWS.overview.target));
   const animating = useRef(false);
+  const lastSpot = useRef(0);
 
   useEffect(() => {
-    if (selected && NODES[selected]) {
+    if (spot && spot.nonce !== lastSpot.current) {
+      // fly straight to the infected patch
+      lastSpot.current = spot.nonce;
+      const focus = new THREE.Vector3(spot.pos[0], 1.0, spot.pos[2]);
+      targetDestination.current.copy(focus);
+      destination.current.copy(focus).add(new THREE.Vector3(5.2 * spot.side, 2.4, 5.4));
+    } else if (selected && NODES[selected]) {
       const point = new THREE.Vector3(...NODES[selected].pos);
       targetDestination.current.copy(point);
       destination.current.copy(point).add(new THREE.Vector3(3.1, 2.3, 4.8));
@@ -103,7 +113,7 @@ function CameraRig({ preset, selected, nonce }: { preset: Preset; selected: stri
       targetDestination.current.set(...view.target);
     }
     animating.current = true;
-  }, [preset, selected, nonce]);
+  }, [preset, selected, nonce, spot]);
 
   useEffect(() => {
     if (!controls) return;
@@ -254,6 +264,7 @@ function TwinScene({
   showLabels,
   preset,
   nonce,
+  spot,
   onSelect,
 }: {
   t: T;
@@ -263,6 +274,7 @@ function TwinScene({
   showLabels: boolean;
   preset: Preset;
   nonce: number;
+  spot: SpotFocus | null;
   onSelect: (id: string | null) => void;
 }) {
   const weather: Weather = evaluate(t).weather;
@@ -325,8 +337,8 @@ function TwinScene({
         <SprayParticles
           key={`spray-${zone.id}`}
           active={actuation.sprayZones.includes(zone.id)}
-          centerX={zone.centerX}
-          centerZ={zone.centerZ}
+          centerX={zone.blight ? zone.centerX + BLIGHT_SPOT.x : zone.centerX}
+          centerZ={zone.blight ? zone.centerZ + BLIGHT_SPOT.z : zone.centerZ}
         />
       ))}
 
@@ -349,7 +361,7 @@ function TwinScene({
         maxDistance={115}
         target={[0, 1.4, 0]}
       />
-      <CameraRig preset={preset} selected={selected} nonce={nonce} />
+      <CameraRig preset={preset} selected={selected} nonce={nonce} spot={spot} />
       <AdaptiveDpr pixelated={false} />
       <EffectComposer multisampling={4}>
         <Bloom mipmapBlur luminanceThreshold={1.1} intensity={0.3} />
@@ -379,6 +391,9 @@ export default function FarmTwin3D({
 }) {
   const [preset, setPreset] = useState<Preset>('overview');
   const [nonce, setNonce] = useState(0);
+  const [spot, setSpot] = useState<SpotFocus | null>(null);
+  const spotCounter = useRef(0);
+  const prevBlightZone = useRef<string | null>(null);
   const [pendingSpray, setPendingSpray] = useState<string | null>(null);
   const evaluation = useMemo(() => evaluate(t), [t]);
   const zones = useMemo(() => {
@@ -395,6 +410,23 @@ export default function FarmTwin3D({
       blight: Boolean(t.blight && flaggedCamera === setup.camera),
     }));
   }, [evaluation.risk, t.blight, t.cameraZone, t.hum, t.temp]);
+
+  const blightZone = zones.find((zone) => zone.blight) ?? null;
+  const flyToBlight = (zone: ZoneTelemetry) => {
+    setSpot({
+      pos: [zone.centerX + BLIGHT_SPOT.x, 0.4, zone.centerZ + BLIGHT_SPOT.z],
+      side: zone.centerX >= 6 ? -1 : 1,
+      nonce: ++spotCounter.current,
+    });
+    onSelect(null);
+  };
+  // when blight appears (simulation button or Wokwi), automatically fly to it
+  useEffect(() => {
+    const id = blightZone?.id ?? null;
+    if (id && prevBlightZone.current !== id && blightZone) flyToBlight(blightZone);
+    prevBlightZone.current = id;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [blightZone?.id]);
 
   const usePreset = (next: Preset) => {
     setPreset(next);
@@ -424,6 +456,7 @@ export default function FarmTwin3D({
           showLabels={showLabels}
           preset={preset}
           nonce={nonce}
+          spot={spot}
           onSelect={onSelect}
         />
       </Canvas>
@@ -476,6 +509,23 @@ export default function FarmTwin3D({
             {item.label}
           </button>
         ))}
+        {blightZone && (
+          <button
+            onClick={() => flyToBlight(blightZone)}
+            style={{
+              padding: '6px 10px',
+              borderRadius: 8,
+              border: '1px solid rgba(248,113,113,.7)',
+              color: '#ffe5e2',
+              background: 'rgba(185,28,28,.8)',
+              fontSize: 11,
+              cursor: 'pointer',
+              backdropFilter: 'blur(7px)',
+            }}
+          >
+            ⚠ Go to blight
+          </button>
+        )}
       </div>
 
       <div
