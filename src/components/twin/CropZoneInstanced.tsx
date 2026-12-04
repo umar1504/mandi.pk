@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
+import { makeNoiseTexture } from './textures';
 
 export type ZoneTelemetry = {
   id: string;
@@ -15,25 +16,56 @@ export type ZoneTelemetry = {
   temperature: number;
 };
 
-function makeLeafGeometry() {
-  const shape = new THREE.Shape();
-  shape.moveTo(-0.02, 0);
-  for (let i = 0; i <= 16; i++) {
-    const t = i / 16;
-    const x = t * 1.12;
-    const half = Math.sin(Math.PI * t) * 0.28;
-    shape.lineTo(x, half * (i % 2 ? 1.04 : 0.82));
+/**
+ * Tomato compound (pinnate) leaf: one terminal leaflet + three lateral pairs with serrated
+ * edges, cupped and drooping slightly. Built once, shared by every instance.
+ */
+function makeCompoundLeafGeometry() {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const colors: number[] = [];
+  const leaflets: [number, number, number, number][] = [
+    // [offset along rachis, rotation, length, half-width]
+    [0.5, 0, 0.27, 0.1],
+    [0.13, 1.2, 0.17, 0.06], [0.13, -1.2, 0.17, 0.06],
+    [0.26, 1.0, 0.22, 0.078], [0.26, -1.0, 0.22, 0.078],
+    [0.39, 0.82, 0.21, 0.074], [0.39, -0.82, 0.21, 0.074],
+  ];
+  const N = 9;
+  for (const [ox, rot, len, wid] of leaflets) {
+    const outline: [number, number][] = [];
+    for (let i = 1; i <= N; i++) {
+      const t = i / N;
+      const half = Math.sin(Math.PI * Math.pow(t, 0.78)) * wid * (i % 2 ? 1.14 : 0.94); // serration
+      outline.push([t * len, half]);
+    }
+    for (let i = N - 1; i >= 1; i--) {
+      const t = i / N;
+      const half = Math.sin(Math.PI * Math.pow(t, 0.78)) * wid * (i % 2 ? 0.94 : 1.14);
+      outline.push([t * len, -half]);
+    }
+    const cos = Math.cos(rot), sin = Math.sin(rot);
+    const place = (x: number, y: number): [number, number, number] => {
+      const cup = 0.55 * (y / (wid || 1)) ** 2 * wid * 0.45; // cupped across the blade
+      const droop = -0.16 * (x / (len || 1)) ** 2 * len; // drooping tip
+      return [ox + x * cos - y * sin, x * sin + y * cos, cup + droop];
+    };
+    const base = place(0, 0);
+    for (let k = 0; k < outline.length - 1; k++) {
+      const a = place(outline[k][0], outline[k][1]);
+      const b = place(outline[k + 1][0], outline[k + 1][1]);
+      for (const [p, shade] of [[base, 0.72], [a, 1.0], [b, 1.0]] as [[number, number, number], number][]) {
+        positions.push(p[0], p[1], p[2]);
+        normals.push(0, 0, 1);
+        colors.push(shade, shade, shade);
+      }
+    }
   }
-  for (let i = 16; i >= 0; i--) {
-    const t = i / 16;
-    const x = t * 1.12;
-    const half = Math.sin(Math.PI * t) * 0.28;
-    shape.lineTo(x, -half * (i % 2 ? 0.82 : 1.04));
-  }
-  shape.closePath();
-  const geometry = new THREE.ShapeGeometry(shape, 2);
-  geometry.computeVertexNormals();
-  return geometry;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  return g;
 }
 
 function ZoneHumidity({ active }: { active: boolean }) {
@@ -69,10 +101,12 @@ function ZoneHumidity({ active }: { active: boolean }) {
       <bufferGeometry>
         <bufferAttribute attach="attributes-position" args={[positions, 3]} count={count} itemSize={3} />
       </bufferGeometry>
-      <pointsMaterial color="#dce9d5" size={0.34} transparent opacity={0.12} depthWrite={false} sizeAttenuation />
+      <pointsMaterial color="#e3ede0" size={0.34} transparent opacity={0.12} depthWrite={false} sizeAttenuation />
     </points>
   );
 }
+
+const HEALTHY = ['#3f7a30', '#4a8736', '#386f2c', '#559340', '#437d33'];
 
 export default function CropZoneInstanced({ zone, fanActive, wet }: {
   zone: ZoneTelemetry;
@@ -86,7 +120,13 @@ export default function CropZoneInstanced({ zone, fanActive, wet }: {
   const emitters = useRef<THREE.InstancedMesh>(null!);
   const leafMaterial = useRef<THREE.MeshStandardMaterial>(null!);
   const riskLevel = useRef(0);
+  const appliedRisk = useRef(-1);
   const blendedColor = useMemo(() => new THREE.Color(), []);
+
+  const soilMap = useMemo(
+    () => makeNoiseTexture({ stops: [[0, '#47321f'], [0.5, '#664a31'], [1, '#86684a']], repeat: 1, seed: 90, octaves: [6, 14, 40], speckle: 0.14, size: 256 }),
+    []
+  );
 
   const data = useMemo(() => {
     const zoneSeed = [...zone.id].reduce((sum, character) => sum + character.charCodeAt(0), 0);
@@ -96,94 +136,108 @@ export default function CropZoneInstanced({ zone, fanActive, wet }: {
       return (seed - 1) / 2147483646;
     };
     const plants: { x: number; z: number; h: number; bend: number; phase: number }[] = [];
-    const leafData: { x: number; y: number; z: number; angle: number; pitch: number; size: number; level: number; green: number }[] = [];
+    const leafData: { x: number; y: number; z: number; angle: number; pitch: number; roll: number; size: number; level: number; green: number }[] = [];
     const stemData: { x: number; y: number; z: number; length: number; bend: number }[] = [];
     const fruitData: { x: number; y: number; z: number; color: string; scale: number }[] = [];
     for (let row = 0; row < 2; row++) {
       for (let index = 0; index < 26; index++) {
-        const x = (row ? 0.78 : -0.78) + (random() - 0.5) * 0.18;
+        const x = (row ? 0.78 : -0.78) + (random() - 0.5) * 0.16;
         const z = -14.8 + index * 1.16 + (random() - 0.5) * 0.16;
-        const h = 1.65 + random() * 0.4;
+        const h = 1.7 + random() * 0.45;
         const bend = (random() - 0.5) * 0.22;
         plants.push({ x, z, h, bend, phase: random() * Math.PI * 2 });
         for (let segment = 0; segment < 4; segment++) {
-          const y = 0.32 + (segment + 0.5) * (h / 4);
+          const y = 0.34 + (segment + 0.5) * (h / 4);
           stemData.push({ x: x + bend * (y / h), y, z, length: h / 4 + 0.025, bend });
-          for (let side = 0; side < 3; side++) {
-            const angle = (side * Math.PI * 2) / 3 + random() * 0.5 + segment * 0.42;
+          for (let side = 0; side < 4; side++) {
+            const angle = (side * Math.PI * 2) / 4 + random() * 0.7 + segment * 0.9;
             const level = segment / 3;
-            const reach = 0.28 + random() * 0.13;
             leafData.push({
-              x: x + Math.cos(angle) * reach + bend * (y / h),
-              y: y + (random() - 0.5) * 0.16,
-              z: z + Math.sin(angle) * reach,
+              x: x + bend * (y / h) + Math.cos(angle) * 0.03,
+              y: y + (random() - 0.5) * 0.14,
+              z: z + Math.sin(angle) * 0.03,
               angle,
-              pitch: -0.35 + random() * 0.55,
-              size: 0.6 + random() * 0.28,
+              pitch: -0.32 + random() * 0.5,
+              roll: (random() - 0.5) * 0.7,
+              size: 0.62 + random() * 0.32,
               level,
               green: random(),
             });
           }
         }
-        for (let cluster = 0; cluster < 4; cluster++) {
-          const y = 0.62 + cluster * 0.31 + random() * 0.12;
-          const color = cluster < 1 ? '#6d9c38' : cluster === 1 ? '#d87a2d' : '#b83226';
-          fruitData.push({
-            x: x + (random() - 0.5) * 0.26,
-            y,
-            z: z + (random() - 0.5) * 0.26,
-            color,
-            scale: 0.075 + random() * 0.035,
-          });
+        // truss clusters: green → orange → red going up the plant, with natural variation
+        for (let cluster = 0; cluster < 5; cluster++) {
+          const y = 0.55 + cluster * 0.27 + random() * 0.1;
+          const palette = cluster < 1
+            ? ['#d12f1f', '#c22a1c', '#b8281a']
+            : cluster === 1
+              ? ['#d9552a', '#cf4222', '#dd6a2d']
+              : cluster === 2
+                ? ['#a9b83f', '#b7c04a', '#d98a2e']
+                : ['#6e9f38', '#78a83e', '#5f9034'];
+          for (let f = 0; f < 2; f++) {
+            fruitData.push({
+              x: x + (random() - 0.5) * 0.3,
+              y: y - f * 0.06,
+              z: z + (random() - 0.5) * 0.3,
+              color: palette[Math.floor(random() * palette.length)],
+              scale: 0.058 + random() * 0.026,
+            });
+          }
         }
       }
     }
     return { plants, leafData, stemData, fruitData };
   }, [zone.centerX, zone.centerZ, zone.id]);
 
-  const leafGeometry = useMemo(makeLeafGeometry, []);
+  const leafGeometry = useMemo(makeCompoundLeafGeometry, []);
   const leafTargets = useMemo(() => data.leafData.map((leaf) => {
-    const color = new THREE.Color(['#2f6d35', '#3e8040', '#4b8b43', '#397338'][Math.floor(leaf.green * 4)]);
-    color.offsetHSL(0, 0, (leaf.green - 0.5) * 0.06);
-    const necrotic = new THREE.Color(leaf.green > 0.56 ? '#956d32' : '#65482a');
+    const color = new THREE.Color(HEALTHY[Math.floor(leaf.green * HEALTHY.length) % HEALTHY.length]);
+    color.offsetHSL(0, 0, (leaf.green - 0.5) * 0.07 + leaf.level * 0.025);
+    // early blight: yellow halo then brown necrotic lesions on older (lower) leaves
+    const necrotic = new THREE.Color(leaf.green > 0.5 ? '#9c7a2e' : '#5e4026');
     return { healthy: color, blighted: necrotic, level: leaf.level };
   }), [data.leafData]);
 
   useEffect(() => {
     const dummy = new THREE.Object3D();
-    const up = new THREE.Vector3(1, 0, 0);
+    const up = new THREE.Vector3(0, 1, 0);
+    dummy.rotation.order = 'YZX';
     data.leafData.forEach((leaf, i) => {
       dummy.position.set(leaf.x, leaf.y, leaf.z);
-      dummy.rotation.set(leaf.pitch, leaf.angle, (leaf.level - 0.45) * 0.55);
-      dummy.scale.set(leaf.size, leaf.size, leaf.size);
+      dummy.rotation.set(leaf.roll, -leaf.angle, leaf.pitch);
+      dummy.scale.setScalar(leaf.size);
       dummy.updateMatrix();
       leaves.current.setMatrixAt(i, dummy.matrix);
       leaves.current.setColorAt(i, leafTargets[i].healthy);
     });
+    dummy.rotation.order = 'XYZ';
     data.stemData.forEach((stem, i) => {
       dummy.position.set(stem.x, stem.y, stem.z);
       dummy.quaternion.setFromUnitVectors(up, new THREE.Vector3(stem.bend * 0.2, 1, 0).normalize());
-      dummy.scale.set(0.026, stem.length, 0.026);
+      dummy.scale.set(0.024, stem.length, 0.024);
       dummy.updateMatrix();
       stems.current.setMatrixAt(i, dummy.matrix);
     });
     data.fruitData.forEach((fruit, i) => {
       dummy.position.set(fruit.x, fruit.y, fruit.z);
       dummy.rotation.set(fruit.z * 0.2, fruit.x * 0.1, 0.12);
-      dummy.scale.set(fruit.scale * 0.9, fruit.scale * 1.15, fruit.scale * 0.9);
+      dummy.scale.set(fruit.scale, fruit.scale * 0.92, fruit.scale);
       dummy.updateMatrix();
       fruits.current.setMatrixAt(i, dummy.matrix);
       fruits.current.setColorAt(i, new THREE.Color(fruit.color));
     });
     data.plants.forEach((plant, i) => {
-      dummy.position.set(plant.x + plant.bend * 0.5, 1.42, plant.z);
-      dummy.scale.set(0.008, 2.16, 0.008);
+      dummy.quaternion.identity();
+      dummy.position.set(plant.x + plant.bend * 0.5, 1.45, plant.z);
+      dummy.scale.set(0.006, 2.2, 0.006);
       dummy.updateMatrix();
       twines.current.setMatrixAt(i, dummy.matrix);
     });
     for (let i = 0; i < 26; i++) {
-      dummy.position.set(-0.24, 0.41, -16.5 + i * 1.32);
-      dummy.scale.setScalar(0.045);
+      dummy.quaternion.identity();
+      dummy.position.set(-0.24, 0.4, -16.5 + i * 1.32);
+      dummy.scale.setScalar(0.04);
       dummy.updateMatrix();
       emitters.current.setMatrixAt(i, dummy.matrix);
     }
@@ -194,12 +248,22 @@ export default function CropZoneInstanced({ zone, fanActive, wet }: {
     emitters.current.instanceMatrix.needsUpdate = true;
     if (leaves.current.instanceColor) leaves.current.instanceColor.needsUpdate = true;
     if (fruits.current.instanceColor) fruits.current.instanceColor.needsUpdate = true;
+    appliedRisk.current = -1; // force colour pass after rebuild
   }, [data, leafTargets]);
 
   useFrame((state, delta) => {
+    // wind / fan sway + leaf gloss
+    if (leafMaterial.current) {
+      leafMaterial.current.roughness = THREE.MathUtils.lerp(0.62, 0.3, wet ? 0.8 : zone.humidity > 82 ? 0.35 : 0);
+      const shader = leafMaterial.current.userData.shader;
+      if (shader) shader.uniforms.uTime.value = state.clock.elapsedTime * (fanActive ? 2.4 : 0.65);
+    }
     if (!leaves.current?.instanceColor) return;
     const targetRisk = zone.blight ? 1 : zone.risk > 68 ? 0.48 : 0;
     riskLevel.current += (targetRisk - riskLevel.current) * (1 - Math.exp(-delta * 1.05));
+    // only re-colour while the blend is actually changing (big smoothness win)
+    if (Math.abs(riskLevel.current - appliedRisk.current) < 0.002) return;
+    appliedRisk.current = riskLevel.current;
     const colorAttribute = leaves.current.instanceColor;
     for (let i = 0; i < leafTargets.length; i++) {
       const lowerLeafFactor = Math.max(0, 1 - leafTargets[i].level * 1.45);
@@ -208,44 +272,63 @@ export default function CropZoneInstanced({ zone, fanActive, wet }: {
       colorAttribute.setXYZ(i, blendedColor.r, blendedColor.g, blendedColor.b);
     }
     colorAttribute.needsUpdate = true;
-    if (leafMaterial.current) {
-      leafMaterial.current.roughness = THREE.MathUtils.lerp(0.58, 0.28, wet ? 0.8 : zone.humidity > 82 ? 0.35 : 0);
-      const shader = leafMaterial.current.userData.shader;
-      if (shader) shader.uniforms.uTime.value = state.clock.elapsedTime * (fanActive ? 2.4 : 0.65);
-    }
   });
 
   const hazeActive = zone.risk > 68 || zone.blight || zone.humidity > 86;
-  const bedColor = wet ? '#392b1e' : '#58432d';
+  const bedColor = wet ? '#3a2b1d' : '#ffffff';
 
   return (
     <group position={[zone.centerX, 0, zone.centerZ]}>
+      {/* raised soil bed */}
       <mesh position={[0, 0.17, 0]} receiveShadow>
         <boxGeometry args={[4.4, 0.34, 36]} />
-        <meshStandardMaterial color={bedColor} roughness={0.96} />
+        <meshStandardMaterial map={soilMap} color={bedColor} roughness={wet ? 0.5 : 0.97} />
       </mesh>
-      <mesh position={[-0.24, 0.37, 0]}>
-        <cylinderGeometry args={[0.035, 0.035, 34.8, 8]} />
-        <meshStandardMaterial color="#161a16" roughness={0.68} />
+      {/* black plastic mulch film strips under each plant line */}
+      {[-0.78, 0.78].map((x) => (
+        <mesh key={x} position={[x, 0.345, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+          <planeGeometry args={[1.15, 35.2]} />
+          <meshStandardMaterial color="#17191a" roughness={wet ? 0.16 : 0.34} metalness={0.12} />
+        </mesh>
+      ))}
+      {/* drip line + emitters */}
+      <mesh position={[-0.24, 0.37, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[0.014, 0.014, 34.8, 8]} />
+        <meshStandardMaterial color="#111412" roughness={0.6} />
       </mesh>
       <instancedMesh ref={emitters} args={[undefined, undefined, 26]}>
         <sphereGeometry args={[1, 8, 6]} />
-        <meshStandardMaterial color="#20231d" roughness={0.65} />
+        <meshStandardMaterial color="#1c1f1b" roughness={0.6} />
       </instancedMesh>
+      {/* trellis: wooden posts + overhead wire per plant line */}
+      {[-0.78, 0.78].map((x) => (
+        <group key={`trellis-${x}`}>
+          {[0, 1, 2, 3, 4].map((k) => (
+            <mesh key={k} position={[x, 1.2, -14.6 + k * 7.3]} castShadow>
+              <cylinderGeometry args={[0.03, 0.036, 2.4, 6]} />
+              <meshStandardMaterial color="#8d6b45" roughness={0.9} />
+            </mesh>
+          ))}
+          <mesh position={[x, 2.38, 0]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.005, 0.005, 29.2, 4]} />
+            <meshStandardMaterial color="#9aa09c" metalness={0.8} roughness={0.35} />
+          </mesh>
+        </group>
+      ))}
       <instancedMesh ref={twines} args={[undefined, undefined, data.plants.length]}>
-        <cylinderGeometry args={[1, 1, 1, 5]} />
-        <meshStandardMaterial color="#d9cbb0" roughness={0.92} />
+        <cylinderGeometry args={[1, 1, 1, 4]} />
+        <meshStandardMaterial color="#d6c8a8" roughness={0.95} />
       </instancedMesh>
       <instancedMesh ref={stems} args={[undefined, undefined, data.stemData.length]} castShadow>
-        <cylinderGeometry args={[1, 1.1, 1, 7]} />
-        <meshStandardMaterial color="#63833d" roughness={0.78} />
+        <cylinderGeometry args={[1, 1.15, 1, 7]} />
+        <meshStandardMaterial color="#6a8a3c" roughness={0.8} />
       </instancedMesh>
       <instancedMesh ref={leaves} args={[leafGeometry, undefined, data.leafData.length]} castShadow receiveShadow>
         <meshStandardMaterial
           ref={leafMaterial}
           side={THREE.DoubleSide}
           vertexColors
-          roughness={0.58}
+          roughness={0.62}
           onBeforeCompile={(shader) => {
             shader.uniforms.uTime = { value: 0 };
             shader.vertexShader = shader.vertexShader.replace(
@@ -254,20 +337,16 @@ export default function CropZoneInstanced({ zone, fanActive, wet }: {
             );
             shader.vertexShader = shader.vertexShader.replace(
               '#include <begin_vertex>',
-              '#include <begin_vertex>\ntransformed.z += sin(uTime + position.x * 3.0 + position.y * 1.7 + instanceMatrix[3][2]) * 0.018;'
+              '#include <begin_vertex>\ntransformed.z += sin(uTime + position.x * 4.0 + position.y * 2.3 + instanceMatrix[3][2]) * 0.02 * position.x;'
             );
             leafMaterial.current.userData.shader = shader;
           }}
         />
       </instancedMesh>
       <instancedMesh ref={fruits} args={[undefined, undefined, data.fruitData.length]} castShadow>
-        <sphereGeometry args={[1, 12, 10]} />
-        <meshStandardMaterial roughness={0.34} metalness={0.02} />
+        <sphereGeometry args={[1, 14, 12]} />
+        <meshPhysicalMaterial roughness={0.28} clearcoat={0.55} clearcoatRoughness={0.25} />
       </instancedMesh>
-      <mesh position={[0, 0.39, 0]}>
-        <cylinderGeometry args={[0.018, 0.018, 35.2, 6]} />
-        <meshStandardMaterial color="#171b17" roughness={0.7} />
-      </mesh>
       <ZoneHumidity active={hazeActive} />
     </group>
   );

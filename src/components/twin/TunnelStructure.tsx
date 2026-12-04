@@ -75,7 +75,7 @@ function BaseFootings({ steel }: { steel: THREE.Material }) {
   const footings = useMemo(() => {
     const mesh = new THREE.InstancedMesh(
       new THREE.BoxGeometry(1, 1, 1),
-      new THREE.MeshStandardMaterial({ color: '#9d9c8d', roughness: 0.88 }),
+      new THREE.MeshStandardMaterial({ color: '#a8a597', roughness: 0.9 }),
       30
     );
     const plates = new THREE.InstancedMesh(
@@ -151,9 +151,9 @@ export default function TunnelStructure({
   const steelNormal = useMemo(() => makeNormalMap(207, [18, 12]), []);
   const filmNormal = useMemo(() => makeNormalMap(91, [22, 16]), []);
   const steel = useMemo(() => new THREE.MeshStandardMaterial({
-    color: '#aeb8b7',
-    metalness: 0.85,
-    roughness: 0.32,
+    color: '#c3c9c6',
+    metalness: 0.92,
+    roughness: 0.36,
     normalMap: steelNormal,
     normalScale: new THREE.Vector2(0.12, 0.12),
   }), [steelNormal]);
@@ -190,20 +190,40 @@ export default function TunnelStructure({
     return geometry;
   }, []);
   const film = useMemo(() => new THREE.MeshPhysicalMaterial({
-    color: '#dce8df',
-    roughness: 0.28,
+    color: '#e9f2ee',
+    roughness: 0.14,
     metalness: 0,
-    transmission: 0.65,
-    thickness: 0.15,
-    ior: 1.49,
+    ior: 1.45,
     side: THREE.DoubleSide,
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.2,
     depthWrite: false,
-    clearcoat: 0.22,
+    clearcoat: 0.7,
+    clearcoatRoughness: 0.12,
+    envMapIntensity: 1.5,
     normalMap: filmNormal,
-    normalScale: new THREE.Vector2(0.045, 0.045),
+    normalScale: new THREE.Vector2(0.06, 0.06),
   }), [filmNormal]);
+  // closed gable end wall (arched outline with a walk-in door opening)
+  const gable = useMemo(() => {
+    const shape = new THREE.Shape();
+    const pts: THREE.Vector2[] = [];
+    for (let j = 0; j <= 40; j++) {
+      const p = archPoint(-Math.PI / 2 + (Math.PI * j) / 40, 0);
+      pts.push(new THREE.Vector2(p.x, p.y));
+    }
+    shape.moveTo(pts[0].x, pts[0].y);
+    pts.slice(1).forEach((p) => shape.lineTo(p.x, p.y));
+    shape.closePath();
+    const door = new THREE.Path();
+    door.moveTo(-1.6, 0.32);
+    door.lineTo(-1.6, 3.4);
+    door.lineTo(1.6, 3.4);
+    door.lineTo(1.6, 0.32);
+    door.closePath();
+    shape.holes.push(door);
+    return new THREE.ShapeGeometry(shape, 8);
+  }, []);
 
   return (
     <group position={position} scale={scale}>
@@ -219,7 +239,7 @@ export default function TunnelStructure({
             <group key={side} position={[side * 11.92, 2.1, 0]}>
               <mesh position={[0, 0, 0]} rotation={[0, 0, side * 0.04]}>
                 <boxGeometry args={[0.035, 3.25, 39]} />
-                <meshPhysicalMaterial color="#dce8df" transparent opacity={0.2} roughness={0.3} side={THREE.DoubleSide} />
+                <meshPhysicalMaterial color="#e9f2ee" transparent opacity={0.16} roughness={0.14} clearcoat={0.6} side={THREE.DoubleSide} depthWrite={false} />
               </mesh>
               <mesh position={[0, -0.18, 0]}>
                 <cylinderGeometry args={[0.085, 0.085, 39, 10]} />
@@ -227,9 +247,16 @@ export default function TunnelStructure({
               </mesh>
             </group>
           ))}
-          <mesh position={[0, 3.5, 20.95]} castShadow>
-            <boxGeometry args={[23.6, 6.7, 0.2]} />
-            <meshStandardMaterial color="#8c9a91" metalness={0.45} roughness={0.42} wireframe />
+          <mesh geometry={gable} material={film} position={[0, 0, 20.95]} />
+          {[-1.6, 1.6].map((x) => (
+            <mesh key={x} position={[x, 1.86, 20.95]} castShadow>
+              <boxGeometry args={[0.1, 3.16, 0.12]} />
+              <meshStandardMaterial color="#b9bfbb" metalness={0.85} roughness={0.38} />
+            </mesh>
+          ))}
+          <mesh position={[0, 3.4, 20.95]} castShadow>
+            <boxGeometry args={[3.3, 0.1, 0.12]} />
+            <meshStandardMaterial color="#b9bfbb" metalness={0.85} roughness={0.38} />
           </mesh>
           <mesh position={[0, 0.18, -20.95]}>
             <boxGeometry args={[23.8, 0.16, 0.25]} />

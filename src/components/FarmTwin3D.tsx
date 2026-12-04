@@ -2,10 +2,12 @@
 
 import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Html, OrbitControls, Sky } from '@react-three/drei';
+import { AdaptiveDpr, Html, OrbitControls, Sky } from '@react-three/drei';
 import {
   Bloom,
+  BrightnessContrast,
   EffectComposer,
+  HueSaturation,
   ToneMapping,
   Vignette,
 } from '@react-three/postprocessing';
@@ -69,41 +71,65 @@ const PRESETS = [
 
 type Preset = (typeof PRESETS)[number]['id'];
 
-function CameraRig({ preset, selected }: { preset: Preset; selected: string | null }) {
-  const { camera, controls } = useThree() as any;
-  const focus = useRef(new THREE.Vector3(0, 1.4, 0));
-  const destination = useRef(new THREE.Vector3(28, 19, 34));
-  const targetDestination = useRef(new THREE.Vector3(0, 1.4, 0));
+const VIEWS: Record<Preset, { camera: [number, number, number]; target: [number, number, number] }> = {
+  overview: { camera: [28, 19, 34], target: [0, 1.4, 0] },
+  'zone-1': { camera: [-1, 7.8, -20], target: [-7.5, 2, -12] },
+  'zone-2': { camera: [8.8, 7.5, 6], target: [0, 2, 0] },
+  'zone-3': { camera: [17, 7.8, 22], target: [7.5, 2, 12] },
+  sensor: { camera: [6, 5, -6], target: [1.1, 2.85, -12] },
+  walkthrough: { camera: [0, 2.3, -18], target: [0, 2.4, 4] },
+};
+
+/**
+ * Cinematic fly-to for presets / selected devices.
+ * Key fix: the animation only runs until it arrives OR until the user touches the controls,
+ * so it never fights mouse / trackpad navigation (the old rig lerped the camera every frame).
+ */
+function CameraRig({ preset, selected, nonce }: { preset: Preset; selected: string | null; nonce: number }) {
+  const { camera } = useThree();
+  const controls = useThree((state) => state.controls) as any;
+  const destination = useRef(new THREE.Vector3(...VIEWS.overview.camera));
+  const targetDestination = useRef(new THREE.Vector3(...VIEWS.overview.target));
+  const animating = useRef(false);
 
   useEffect(() => {
     if (selected && NODES[selected]) {
       const point = new THREE.Vector3(...NODES[selected].pos);
       targetDestination.current.copy(point);
       destination.current.copy(point).add(new THREE.Vector3(3.1, 2.3, 4.8));
-      return;
+    } else {
+      const view = VIEWS[preset];
+      destination.current.set(...view.camera);
+      targetDestination.current.set(...view.target);
     }
-    const views: Record<Preset, { camera: [number, number, number]; target: [number, number, number] }> = {
-      overview: { camera: [28, 19, 34], target: [0, 1.4, 0] },
-      'zone-1': { camera: [-1, 7.8, -20], target: [-7.5, 2, -12] },
-      'zone-2': { camera: [8.8, 7.5, 6], target: [0, 2, 0] },
-      'zone-3': { camera: [17, 7.8, 22], target: [7.5, 2, 12] },
-      sensor: { camera: [6, 5, -6], target: [1.1, 2.85, -12] },
-      walkthrough: { camera: [0, 2.3, -18], target: [0, 2.4, 4] },
-    };
-    const view = views[preset];
-    destination.current.set(...view.camera);
-    targetDestination.current.set(...view.target);
-  }, [preset, selected]);
+    animating.current = true;
+  }, [preset, selected, nonce]);
 
-  useFrame(() => {
-    const controlsTarget = controls?.target as THREE.Vector3 | undefined;
-    camera.position.lerp(destination.current, 0.045);
-    camera.position.y = Math.max(0.35, camera.position.y);
-    if (controlsTarget) {
-      focus.current.copy(controlsTarget).lerp(targetDestination.current, 0.055);
-      controlsTarget.copy(focus.current);
-      controls.update();
+  useEffect(() => {
+    if (!controls) return;
+    const cancel = () => { animating.current = false; };
+    controls.addEventListener('start', cancel);
+    return () => controls.removeEventListener('start', cancel);
+  }, [controls]);
+
+  useFrame((_, delta) => {
+    if (!controls) return;
+    if (animating.current) {
+      const k = 1 - Math.exp(-delta * 3.4); // frame-rate independent easing
+      camera.position.lerp(destination.current, k);
+      controls.target.lerp(targetDestination.current, k);
+      if (
+        camera.position.distanceTo(destination.current) < 0.04 &&
+        controls.target.distanceTo(targetDestination.current) < 0.04
+      ) {
+        animating.current = false;
+      }
     }
+    // keep the orbit pivot inside the farm so users can never get "lost"
+    const t = controls.target as THREE.Vector3;
+    t.x = THREE.MathUtils.clamp(t.x, -55, 55);
+    t.z = THREE.MathUtils.clamp(t.z, -55, 55);
+    t.y = THREE.MathUtils.clamp(t.y, 0.3, 9);
   });
   return null;
 }
@@ -227,6 +253,7 @@ function TwinScene({
   selected,
   showLabels,
   preset,
+  nonce,
   onSelect,
 }: {
   t: T;
@@ -235,6 +262,7 @@ function TwinScene({
   selected: string | null;
   showLabels: boolean;
   preset: Preset;
+  nonce: number;
   onSelect: (id: string | null) => void;
 }) {
   const weather: Weather = evaluate(t).weather;
@@ -244,20 +272,20 @@ function TwinScene({
 
   return (
     <>
-      <color attach="background" args={['#dbe6d8']} />
+      <color attach="background" args={['#cfd9d2']} />
       <Sky
         sunPosition={sunPosition}
-        turbidity={sunny ? 4.2 : weather === 'humid' ? 8 : 11}
+        turbidity={sunny ? 3.2 : weather === 'humid' ? 7 : 11}
         rayleigh={sunny ? 1.55 : 0.8}
         mieCoefficient={weather === 'rain' ? 0.018 : 0.005}
         mieDirectionalG={0.82}
       />
-      <fog attach="fog" args={['#dbe6d8', 58, 158]} />
+      <fog attach="fog" args={['#cfd9d2', 70, 215]} />
       <ambientLight intensity={ambient} />
-      <hemisphereLight args={['#c9dded', '#526346', 0.48]} />
+      <hemisphereLight args={['#bcd6f0', '#5d6b3d', 0.55]} />
       <directionalLight
         position={sunPosition}
-        color={sunny ? '#ffe0a6' : '#e0e9e3'}
+        color={sunny ? '#fff0d2' : '#e0e9e3'}
         intensity={sunny ? 2.15 : weather === 'humid' ? 1.05 : 0.68}
         castShadow
         shadow-mapSize={[2048, 2048]}
@@ -308,18 +336,27 @@ function TwinScene({
       <Rain active={weather === 'rain'} />
       <OrbitControls
         makeDefault
+        regress
         enableDamping
-        dampingFactor={0.075}
-        maxPolarAngle={Math.PI / 2.02}
-        minDistance={3.5}
+        dampingFactor={0.07}
+        rotateSpeed={0.55}
+        zoomSpeed={0.65}
+        panSpeed={0.75}
+        screenSpacePanning
+        minPolarAngle={0.12}
+        maxPolarAngle={Math.PI / 2.05}
+        minDistance={3}
         maxDistance={115}
         target={[0, 1.4, 0]}
       />
-      <CameraRig preset={preset} selected={selected} />
-      <EffectComposer multisampling={0}>
-        <Bloom mipmapBlur luminanceThreshold={1.1} intensity={0.35} />
+      <CameraRig preset={preset} selected={selected} nonce={nonce} />
+      <AdaptiveDpr pixelated={false} />
+      <EffectComposer multisampling={4}>
+        <Bloom mipmapBlur luminanceThreshold={1.1} intensity={0.3} />
+        <HueSaturation saturation={0.1} />
+        <BrightnessContrast brightness={0.0} contrast={0.07} />
         <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
-        <Vignette eskil={false} offset={0.18} darkness={0.24} />
+        <Vignette eskil={false} offset={0.2} darkness={0.22} />
       </EffectComposer>
     </>
   );
@@ -341,6 +378,7 @@ export default function FarmTwin3D({
   onApproveAction?: (zoneId: string, action: TwinAction) => void;
 }) {
   const [preset, setPreset] = useState<Preset>('overview');
+  const [nonce, setNonce] = useState(0);
   const [pendingSpray, setPendingSpray] = useState<string | null>(null);
   const evaluation = useMemo(() => evaluate(t), [t]);
   const zones = useMemo(() => {
@@ -360,6 +398,7 @@ export default function FarmTwin3D({
 
   const usePreset = (next: Preset) => {
     setPreset(next);
+    setNonce((value) => value + 1); // re-fly even when the same preset is clicked again
     onSelect(null);
   };
   const approveSpray = (zoneId: string) => {
@@ -370,8 +409,9 @@ export default function FarmTwin3D({
     <div style={{ position: 'absolute', inset: 0 }}>
       <Canvas
         shadows="soft"
-        dpr={[1, 1.25]}
-        camera={{ position: [28, 19, 34], fov: 43, near: 0.1, far: 260 }}
+        dpr={[1, 1.5]}
+        performance={{ min: 0.55 }}
+        camera={{ position: [28, 19, 34], fov: 43, near: 0.1, far: 380 }}
         gl={{ antialias: false, powerPreference: 'high-performance' }}
         style={{ position: 'absolute', inset: 0 }}
         onPointerMissed={() => onSelect(null)}
@@ -383,9 +423,26 @@ export default function FarmTwin3D({
           selected={selected}
           showLabels={showLabels}
           preset={preset}
+          nonce={nonce}
           onSelect={onSelect}
         />
       </Canvas>
+
+      <div
+        style={{
+          position: 'absolute',
+          left: 12,
+          bottom: 14,
+          padding: '5px 9px',
+          borderRadius: 8,
+          background: 'rgba(10,25,22,.7)',
+          color: '#bdcbc3',
+          fontSize: 10,
+          pointerEvents: 'none',
+        }}
+      >
+        Drag: orbit · Right-drag / two-finger drag: pan · Scroll / pinch: zoom
+      </div>
 
       <div
         style={{
