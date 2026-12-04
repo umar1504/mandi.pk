@@ -20,6 +20,7 @@ import {
   PanelRightOpen,
 } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
+import Image from 'next/image';
 import { T, SCEN_LABEL, evaluate, Weather, WEATHER_LABEL } from '@/lib/engine';
 import { NODES } from './FarmTwin3D';
 
@@ -92,15 +93,19 @@ export default function DashboardHUD({
   const node = selected ? NODES[selected] : null;
 
   const nodeVal: any = {
-    'CAM-Z1A': t.blight ? 'Healthy (Zone A)' : 'Scanning · Zone A clear (sim)',
-    'CAM-Z4B': t.blight
-      ? '⚠ Lesion pattern – Central Block B (conf ≈0.94)'
-      : 'Scanning · Zone B clear (sim)',
-    'CAM-Z6C': 'Scanning · Zone C clear (sim)',
+    'CAM-Z1A': t.blight && (t.cameraZone ?? 'CAM-Z4B') === 'CAM-Z1A'
+      ? 'Early blight risk · North Block A'
+      : 'Healthy · North Block A',
+    'CAM-Z4B': t.blight && (t.cameraZone ?? 'CAM-Z4B') === 'CAM-Z4B'
+      ? 'Early blight risk · Central Block B'
+      : 'Healthy · Central Block B',
+    'CAM-Z6C': t.blight && (t.cameraZone ?? 'CAM-Z4B') === 'CAM-Z6C'
+      ? 'Early blight risk · South Block C'
+      : 'Healthy · South Block C',
     dht: `${t.temp.toFixed(1)}°C / ${t.hum.toFixed(0)}% RH`,
     soil: `${t.soil.toFixed(0)}% moisture`,
-    fan: e.fan ? 'RUNNING' : 'Idle',
-    sprayer: e.spray ? 'SPRAYING Zone B' : 'Idle',
+    fan: e.fan ? 'Ventilation advised · approval required' : 'Idle · approval required',
+    sprayer: t.blight ? 'Targeted action · approval required' : 'Idle · approval required',
   };
 
   const weatherIcon = (w: Weather) =>
@@ -110,9 +115,16 @@ export default function DashboardHUD({
     <>
       {/* Top bar – always visible */}
       <div className="absolute top-3 left-3 right-3 flex flex-wrap gap-2 items-center pointer-events-none z-20">
-        <div className="glass px-3 py-2 pointer-events-auto">
-          <b>mandi.pk</b>{' '}
-          <span className="opacity-60 text-xs">Edge-AI Tomato Farm Twin</span>
+        <div className="glass px-2 py-1 pointer-events-auto flex items-center gap-2">
+          <Image
+            src="/mandi-logo.jpg"
+            alt="mandi.pk"
+            width={48}
+            height={48}
+            priority
+            className="rounded-lg bg-white object-contain"
+          />
+          <span className="opacity-75 text-xs">Edge-AI Tomato Farm Twin</span>
         </div>
         <G i={<Thermometer />} l="Temp" v={`${t.temp.toFixed(1)} °C`} c="text-orange-300" />
         <G

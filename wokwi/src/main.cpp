@@ -6,7 +6,7 @@
 #include <Adafruit_SSD1306.h>
 #include <DHT.h>
 // >>> CHANGE THIS to your deployed Vercel URL (keep /api/telemetry)
-const char* serverUrl = "https://mandi-pk-psi.vercel.app/api/telemetry";
+const char* URL = "https://mandi-pk-psi.vercel.app/api/telemetry";
 #define DHTPIN 15
 #define SOIL 34
 #define BTN 4
@@ -30,7 +30,8 @@ void loop() {
   if (lastBtn == HIGH && b == LOW) blight = !blight;   // press toggles blight detection
   lastBtn = b;
   float t = dht.readTemperature(), h = dht.readHumidity();
-  if (isnan(t)) t = 26; if (isnan(h)) h = 60;
+  if (isnan(t)) t = 26; 
+  if (isnan(h)) h = 60;
   int soil = map(analogRead(SOIL), 0, 4095, 0, 100);
   // ---- local edge rules (work fully offline) ----
   bool fan = h > 85, spray = blight;

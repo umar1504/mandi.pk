@@ -113,8 +113,8 @@ export function evaluate(t: T) {
     {
       a: 3,
       n: 'Precision Actuation',
-      m: `Exhaust fan ${fan ? 'ON (RH>85% or weather)' : 'OFF'}. Spot-sprayer ${
-        spray ? 'ON – Row 4 Zone B only (~22% of blanket volume)' : 'OFF'
+      m: `Exhaust fan ${fan ? 'recommended (RH>85% or weather)' : 'not recommended'}; no actuator command sent. Targeted spot-spray ${
+        spray ? 'recommended for the flagged zone (~22% of blanket volume), awaiting approval' : 'not recommended'
       }.`,
     },
     {
